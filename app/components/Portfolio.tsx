@@ -344,7 +344,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
     await write(async (ctx) => {
       if (!selectedAccount || !selectedCurrent) return data.createAccount(ctx, draft, newProduct);
       const productId = newProduct ? await data.saveProduct(ctx, null, newProduct) : draft.productId;
-      await data.updateAccount(ctx, selectedAccount, selectedCurrent, { ...draft, productId }, portfolio!.holdings);
+      await data.updateAccount(ctx, selectedAccount, selectedCurrent, { ...draft, productId });
     }, { success: message ?? (selectedAccount ? "Saved" : "Card added"), rethrow: true });
     setPanel(null);
   }

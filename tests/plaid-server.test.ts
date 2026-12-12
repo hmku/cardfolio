@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hiddenLoginIds, isDuplicateLogin, mergeSyncedProducts, nextItemStatus, planLoginConnect } from "../app/lib/core/finance.ts";
+import { hiddenLoginIds, mergeSyncedProducts, nextItemStatus, planLoginConnect } from "../app/lib/core/finance.ts";
 import { lookupWebhookKey, webhookKeyCache, type WebhookKey } from "../db/plaid-webhook.ts";
 
 test("a bank login's reconnect flag stays until it's repaired", () => {
@@ -36,26 +36,33 @@ test("a partial sync adds to the login's synced products instead of replacing th
 });
 
 test("connecting the same bank login twice is detected by institution and account digits", () => {
-  const existing = [{ institutionId: "ins_3", accounts: [{ mask: "1234", subtype: "credit card" }, { mask: "5678", subtype: "checking" }] }];
-  assert.equal(isDuplicateLogin("ins_3", [{ mask: "1234", subtype: "credit card" }, { mask: "5678", subtype: "checking" }], existing), true);
-  assert.equal(isDuplicateLogin("ins_3", [{ mask: "1234", subtype: "credit card" }], existing), true, "a subset of the same accounts");
-  assert.equal(isDuplicateLogin("ins_3", [{ mask: "1234", subtype: "credit card" }, { mask: "9999", subtype: "savings" }], existing), false, "a new account");
-  assert.equal(isDuplicateLogin("ins_4", [{ mask: "1234", subtype: "credit card" }], existing), false, "another bank");
-  assert.equal(isDuplicateLogin("ins_3", [{ mask: "1234", subtype: "checking" }], existing), false, "same digits, other kind");
-  assert.equal(isDuplicateLogin("ins_3", [{ mask: null, subtype: "checking" }], existing), false, "no digits to compare");
-  assert.equal(isDuplicateLogin(null, [{ mask: "1234", subtype: "credit card" }], existing), false);
-  assert.equal(isDuplicateLogin("ins_3", [{ mask: "1234", subtype: "credit card" }], []), false);
+  const card: { plaidAccountId: string; mask: string | null; subtype: string; type: string } = { plaidAccountId: "c", mask: "1234", subtype: "credit card", type: "credit" };
+  const checking = { plaidAccountId: "k", mask: "5678", subtype: "checking", type: "depository" };
+  const existing = [{ id: 1, institutionId: "ins_3", syncedProducts: ["transactions"], accounts: [{ ...card, rowId: 10 }, { ...checking, rowId: 11 }] }];
+  const plan = (institution: string | null, accounts: typeof card[], stored = existing) => planLoginConnect(institution, accounts, ["transactions"], stored).kind;
+  assert.equal(plan("ins_3", [card, checking]), "duplicate");
+  assert.equal(plan("ins_3", [card]), "duplicate", "a subset of the same accounts");
+  assert.equal(plan("ins_3", [card, { plaidAccountId: "s", mask: "9999", subtype: "savings", type: "depository" }]), "new", "a new account");
+  assert.equal(plan("ins_4", [card]), "new", "another bank");
+  assert.equal(plan("ins_3", [{ ...card, subtype: "checking" }]), "new", "same digits, other kind");
+  assert.equal(plan("ins_3", [{ ...checking, mask: null }]), "new", "no digits to compare");
+  assert.equal(plan(null, [card]), "new");
+  assert.equal(plan("ins_3", [card], []), "new");
 });
 
 test("connecting a login again for a product it lacks isn't a duplicate", () => {
-  const bank = [{ institutionId: "ins_3", syncedProducts: ["transactions", "liabilities"], accounts: [{ mask: "1234", subtype: "credit card" }, { mask: "4444", subtype: "brokerage" }] }];
-  const brokerage = [{ mask: "4444", subtype: "brokerage" }];
-  assert.equal(isDuplicateLogin("ins_3", brokerage, bank, ["investments", "transactions"]), false, "adds Investments");
-  assert.equal(isDuplicateLogin("ins_3", brokerage, bank, ["transactions", "liabilities"]), true, "the same products");
-  assert.equal(isDuplicateLogin("ins_3", brokerage, bank, ["transactions"]), true, "fewer products");
-  assert.equal(isDuplicateLogin("ins_3", brokerage, bank), true, "products unknown");
-  assert.equal(isDuplicateLogin("ins_3", brokerage, [{ ...bank[0], syncedProducts: null }], ["investments"]), true, "stored products unknown");
-  assert.equal(isDuplicateLogin("ins_3", brokerage, [{ ...bank[0], syncedProducts: ["transactions", "holdings"] }], ["investments"]), true, "already has holdings");
+  const bank = [{
+    id: 7, institutionId: "ins_3", syncedProducts: ["transactions", "liabilities"] as string[] | null,
+    accounts: [{ rowId: 70, plaidAccountId: "old-card", mask: "1234", subtype: "credit card", type: "credit" }, { rowId: 71, plaidAccountId: "old-brokerage", mask: "4444", subtype: "brokerage", type: "investment" }],
+  }];
+  const brokerage = [{ plaidAccountId: "new-brokerage", mask: "4444", subtype: "brokerage", type: "investment" }];
+  const kind = (products: string[] | null, stored = bank) => planLoginConnect("ins_3", brokerage, products, stored).kind;
+  assert.equal(kind(["investments", "transactions"]), "share", "adds Investments");
+  assert.equal(kind(["transactions", "liabilities"]), "duplicate", "the same products");
+  assert.equal(kind(["transactions"]), "duplicate", "fewer products");
+  assert.equal(kind(null), "duplicate", "products unknown");
+  assert.equal(kind(["investments"], [{ ...bank[0], syncedProducts: null }]), "duplicate", "stored products unknown");
+  assert.equal(kind(["investments"], [{ ...bank[0], syncedProducts: ["transactions", "holdings"] }]), "duplicate", "already has holdings");
 
   // Both connections are kept, each account stored once: the brokerage moves to the new one.
   const stored = [{

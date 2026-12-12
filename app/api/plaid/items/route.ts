@@ -1,7 +1,8 @@
-import { planLoginConnect, syncProductsOf } from "@/app/lib/core/finance";
-import { hideInvestmentCounts } from "@/app/lib/core/plaid";
+import { addDays, isoDate, parseDate } from "@/app/lib/core/dates";
+import { monthsBefore, planLoginConnect, syncProductsOf } from "@/app/lib/core/finance";
+import { hideInvestmentCounts, planAccountTakeover } from "@/app/lib/core/plaid";
 import { assertItemVisible, autoLinkItem, encryptToken, exchangePublicToken, getAccounts, hiddenItemIds, loadItem, noteItemError, PlaidApiError, removeItem, syncItemAccounts, type PlaidAccount } from "@/db/plaid";
-import { syncItem, type ItemSyncResult } from "@/db/plaid-sync";
+import { syncDate, syncItem, type ItemSyncResult } from "@/db/plaid-sync";
 import { errorMessage, errorResponse, positiveId, readJson, requireHousehold, type HouseholdContext } from "@/db/storage";
 
 export const runtime = "nodejs";
@@ -42,7 +43,8 @@ async function householdPerson(context: HouseholdContext, personId: unknown) {
  */
 async function connectPlan(context: HouseholdContext, institutionId: string | null, accounts: PlaidAccount[], products: string[] | null | undefined) {
   if (!institutionId) return { kind: "new" } as const;
-  const { data: items, error } = await context.db.from("plaid_items").select("id, institution_id, synced_products").eq("household_id", context.householdId).eq("institution_id", institutionId);
+  // Disconnected logins don't count: connecting one again is a new login (see adoptDisconnectedAccounts).
+  const { data: items, error } = await context.db.from("plaid_items").select("id, institution_id, synced_products").eq("household_id", context.householdId).eq("institution_id", institutionId).is("removed_at", null);
   if (error) throw error;
   if (!items?.length) return { kind: "new" } as const;
   const { data: rows, error: accountsError } = await context.db.from("plaid_accounts").select("id, item_id, plaid_account_id, mask, subtype, type").in("item_id", items.map((item) => item.id));
@@ -113,7 +115,58 @@ async function storeLogin(context: HouseholdContext, body: Body, personId: numbe
     ignored_accounts: plan.kind === "share" ? plan.ignore : [],
   }).select("id").single();
   if (error) throw error;
-  return { id: data.id as number, accounts, plan, products: item.products || [] };
+  return { id: data.id as number, institutionId, accounts, plan, products: item.products || [] };
+}
+
+/** Days of transactions a new login pulls (Link's days_requested in createLinkToken). */
+const TRANSACTION_DAYS = 730;
+
+/**
+ * A login that was disconnected and is now connected again: the new login continues the kept
+ * accounts it matches (see planAccountTakeover), so their card links, owners, rules and older
+ * history carry on and nothing is counted twice. Their transactions (and investment
+ * transactions) from the window the new login pulls again are deleted first; it brings them
+ * back under its own ids. Returns how many accounts were taken over.
+ */
+async function adoptDisconnectedAccounts(context: HouseholdContext, stored: { id: number; institutionId: string | null; accounts: PlaidAccount[]; plan: { kind: string; ignore?: string[]; move?: { plaidAccountId: string }[] }; products: string[] }) {
+  if (!stored.institutionId) return 0;
+  const { db, householdId } = context;
+  const { data: removed, error } = await db.from("plaid_items").select("id").eq("household_id", householdId).eq("institution_id", stored.institutionId)
+    .not("removed_at", "is", null).order("removed_at", { ascending: false });
+  if (error) throw error;
+  if (!removed?.length) return 0;
+  const order = removed.map((item) => item.id as number);
+  const { data: rows, error: rowsError } = await db.from("plaid_accounts").select("id, item_id, mask, subtype, type").eq("household_id", householdId).in("item_id", order).not("disconnected_at", "is", null);
+  if (rowsError) throw rowsError;
+  const kept = (rows || [])
+    .sort((left, right) => order.indexOf(left.item_id as number) - order.indexOf(right.item_id as number) || (left.id as number) - (right.id as number))
+    .map((row) => ({ rowId: row.id as number, mask: row.mask as string | null, subtype: row.subtype as string | null, type: row.type as string | null }));
+  // Accounts the new login skips, or carries over from a connected login, aren't taken over.
+  const skip = new Set([...(stored.plan.ignore || []), ...(stored.plan.move || []).map((row) => row.plaidAccountId)]);
+  const takeover = planAccountTakeover(
+    stored.accounts.filter((account) => !skip.has(account.account_id)).map((account) => ({ plaidAccountId: account.account_id, mask: account.mask, subtype: account.subtype, type: account.type })),
+    kept,
+  );
+  if (!takeover.length) return 0;
+  const ids = takeover.map((row) => row.rowId);
+  const today = syncDate();
+  const products = syncProductsOf(stored.products);
+  if (products.includes("transactions")) {
+    const { error: deleteError } = await db.from("transactions").delete().eq("household_id", householdId).in("plaid_account_id", ids)
+      .gte("date", isoDate(addDays(parseDate(today)!, -TRANSACTION_DAYS)));
+    if (deleteError) throw deleteError;
+  }
+  if (products.includes("investment_transactions")) {
+    const { error: deleteError } = await db.from("investment_transactions").delete().eq("household_id", householdId).in("plaid_account_id", ids)
+      .gte("date", monthsBefore(today, 24));
+    if (deleteError) throw deleteError;
+  }
+  for (const { rowId, plaidAccountId } of takeover) {
+    const { error: updateError } = await db.from("plaid_accounts").update({ item_id: stored.id, plaid_account_id: plaidAccountId, disconnected_at: null })
+      .eq("household_id", householdId).eq("id", rowId);
+    if (updateError) throw updateError;
+  }
+  return takeover.length;
 }
 
 /** Finishes connecting a bank: swaps Link's public token, stores the item and its cards. */
@@ -130,6 +183,7 @@ export async function POST(request: Request) {
       throw error;
     });
     if (stored.plan.kind === "share") await shareLogin(context, stored.id, stored.plan, stored.products);
+    await adoptDisconnectedAccounts(context, stored);
     const linked = await syncItemAccounts(context, stored.id, stored.accounts);
     return Response.json({ ...linked, sync: await firstSync(context, stored.id) });
   } catch (error) {
@@ -149,7 +203,7 @@ export async function PATCH(request: Request) {
     const { itemId } = body;
     if ("personId" in body) {
       const personId = await householdPerson(context, body.personId);
-      const { data: current, error: currentError } = await context.db.from("plaid_items").select("id, person_id").eq("household_id", context.householdId).eq("id", positiveId(itemId) ?? 0).maybeSingle();
+      const { data: current, error: currentError } = await context.db.from("plaid_items").select("id, person_id").eq("household_id", context.householdId).eq("id", positiveId(itemId) ?? 0).is("removed_at", null).maybeSingle();
       if (currentError) throw currentError;
       if (!current) throw new Response("That bank connection wasn't found", { status: 404 });
       await assertItemVisible(context, current.id as number);
@@ -179,17 +233,21 @@ export async function PATCH(request: Request) {
   }
 }
 
-/** Disconnects a bank: removes the item at Plaid (which stops billing) and here. */
+/**
+ * Disconnects a bank: removes the item at Plaid (which stops billing), then marks it removed
+ * here (cardfolio_disconnect_plaid_item), keeping its accounts with their transactions and
+ * balance history. It's never synced again and no longer shows in Settings.
+ */
 export async function DELETE(request: Request) {
   try {
     const context = await requireHousehold(request);
     const { itemId } = await readJson<Body>(request);
     const item = await loadItem(context, itemId);
     await removeItem(item.accessToken).catch((error) => {
-      // Already gone at Plaid is fine; anything else should stop us deleting our copy.
+      // Already gone at Plaid is fine; anything else should stop us marking our copy removed.
       if (!(error instanceof PlaidApiError && ["ITEM_NOT_FOUND", "INVALID_ACCESS_TOKEN"].includes(error.code))) throw error;
     });
-    const { error } = await context.db.from("plaid_items").delete().eq("id", item.id);
+    const { error } = await context.db.rpc("cardfolio_disconnect_plaid_item", { p_household: context.householdId, p_item: item.id, p_today: syncDate() });
     if (error) throw error;
     return Response.json({ ok: true });
   } catch (error) {

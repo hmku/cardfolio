@@ -28,7 +28,7 @@ Update it in the same commit as the related change.
   plus the holder's initials and card number, like "biz plat HK7", matching 1Password)
   wherever space is tight: tables, tags, lists, toasts, notifications. Never write "#7".
   Keep full names (`holdingName(..., true)`) for headings, dropdowns and detail views.
-- Multi-step writes (new card, product change and undo, credit use) are Postgres functions
+- Multi-step writes (new card, card edits, product change and undo, credit use) are Postgres functions
   (`cardfolio_*`, see `supabase/migrations/20260930000001_agent_api.sql`) called from
   `app/lib/data.ts`.
 - Before pushing, run `npm run check` (lint, type-check, tests, build).

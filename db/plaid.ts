@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { balanceColumns, hiddenLoginIds, nextItemStatus, type PlaidBalances } from "@/app/lib/core/finance";
 import { matchPlaidAccounts } from "@/app/lib/core/plaid";
+import { toBankLogin, type BankLogin } from "@/app/lib/finance-data";
 import { positiveId, type HouseholdContext } from "./storage";
 
 /**
@@ -153,7 +154,7 @@ export async function syncItemAccounts(context: Pick<HouseholdContext, "db" | "h
   for (const account of accounts) {
     const row = { name: account.name, official_name: account.official_name, mask: account.mask, type: account.type, subtype: account.subtype, ...balanceColumns(account.balances, now) };
     const { error } = known.has(account.account_id)
-      ? await db.from("plaid_accounts").update(row).eq("plaid_account_id", account.account_id)
+      ? await db.from("plaid_accounts").update(row).eq("plaid_account_id", account.account_id).is("disconnected_at", null)
       : await db.from("plaid_accounts").insert({ ...row, household_id: householdId, item_id: itemId, plaid_account_id: account.account_id });
     if (error) throw error;
   }
@@ -180,7 +181,8 @@ export async function autoLinkItem(context: Pick<HouseholdContext, "db" | "house
     db.from("accounts").select("id").eq("household_id", householdId).eq("status", "open"),
     db.from("account_products").select("account_id, person_id, product_id, last4, started_on, ended_on").eq("household_id", householdId),
     db.from("products").select("id, name").eq("household_id", householdId),
-    db.from("plaid_accounts").select("account_id").eq("household_id", householdId).not("account_id", "is", null),
+    // A disconnected login's account keeps its card link for its history, but hands the card over.
+    db.from("plaid_accounts").select("account_id").eq("household_id", householdId).not("account_id", "is", null).is("disconnected_at", null),
   ]);
   for (const result of [item, unlinked, open, holdings, products, linked]) if (result.error) throw result.error;
   const openIds = new Set((open.data || []).map((row) => row.id as number));
@@ -223,13 +225,13 @@ export async function assertItemVisible(context: Pick<HouseholdContext, "db" | "
   if ((await hiddenItemIds(context)).has(itemId)) throw new Response("That bank connection wasn't found", { status: 404 });
 }
 
-/** The household's item (with its decrypted access token), or a 404 (also when it's hidden from this member). */
+/** The household's connected item (with its decrypted access token), or a 404 (also when it's disconnected or hidden from this member). */
 export async function loadItem(context: HouseholdContext, id: unknown) {
   const itemId = positiveId(id);
   if (itemId === null) throw new Response("That bank connection wasn't found", { status: 404 });
-  const { data, error } = await context.db.from("plaid_items").select("id, access_token_encrypted").eq("household_id", context.householdId).eq("id", itemId).maybeSingle();
+  const { data, error } = await context.db.from("plaid_items").select("id, access_token_encrypted").eq("household_id", context.householdId).eq("id", itemId).is("removed_at", null).maybeSingle();
   if (error) throw error;
-  if (!data) throw new Response("That bank connection wasn't found", { status: 404 });
+  if (!data?.access_token_encrypted) throw new Response("That bank connection wasn't found", { status: 404 });
   await assertItemVisible(context, data.id as number);
   return { id: data.id as number, accessToken: decryptToken(data.access_token_encrypted as string) };
 }
@@ -240,4 +242,18 @@ export async function noteItemError(context: Pick<HouseholdContext, "db">, itemI
   const { data: current } = await context.db.from("plaid_items").select("status, error_code").eq("id", itemId).maybeSingle();
   const next = nextItemStatus({ status: (current?.status as string | null) ?? null, errorCode: (current?.error_code as string | null) ?? null }, { kind: "error", errorCode: error.code });
   await context.db.from("plaid_items").update({ status: next.status, error_code: next.errorCode, updated_at: new Date().toISOString() }).eq("id", itemId);
+}
+
+/**
+ * The household's bank logins for server code (the service-role client, e.g. the reminder
+ * cron), read from plaid_items: the plaid_item_status view only returns rows to a signed-in
+ * member. Never selects the access token. Disconnected logins are included (their accounts
+ * keep their history), like the view.
+ */
+export async function loadServerBankLogins(context: Pick<HouseholdContext, "db" | "householdId">): Promise<BankLogin[]> {
+  const { data, error } = await context.db.from("plaid_items")
+    .select("id, institution_name, status, error_code, consent_expires_at, last_synced_at, transactions_status, synced_products, removed_at")
+    .eq("household_id", context.householdId).order("created_at");
+  if (error) throw error;
+  return (data || []).map((row) => toBankLogin(row));
 }

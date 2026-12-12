@@ -9,7 +9,7 @@ import type { ApiCall } from "../lib/api";
 import type { CreditDraft, ProductDraft } from "../lib/data";
 import { BankSettings } from "./BankSettings";
 import { ReminderSettings } from "./ReminderSettings";
-import { ConfirmButton, Drawer } from "./ui";
+import { ConfirmButton, downloadCsv, Drawer } from "./ui";
 import { toCents, toDollarsInput } from "../lib/presentation/format";
 
 export type Membership = {
@@ -64,15 +64,6 @@ function TrackingSelect({ label, value, onChange }: { label: string; value: Trac
       {TRACKING.map(([key, text, hint]) => <option key={key} value={key} title={hint}>{text}</option>)}
     </select>
   );
-}
-
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -266,7 +257,7 @@ export function SettingsDrawer(props: Props) {
     Number(creditProducts.has(right.id)) - Number(creditProducts.has(left.id)) || left.name.localeCompare(right.name));
   const used = sorted.filter(inUse);
   const unused = sorted.filter((product) => !inUse(product));
-  const exportCsv = (tab: "tracker" | "credits" | "stats") => download(`cardfolio-${tab}.csv`, toCsv(exportTables(portfolio, today)[tab]));
+  const exportCsv = (tab: "tracker" | "credits" | "stats") => downloadCsv(`cardfolio-${tab}.csv`, toCsv(exportTables(portfolio, today)[tab]));
   const productProps = { portfolio, onSaveProduct: props.onSaveProduct, onSaveCredit: props.onSaveCredit, onDeleteCredit: props.onDeleteCredit };
   const addPerson = () => props.onAddPerson(person).then((ok) => { if (ok) setPerson(""); return ok; });
   const sendInvite = () => props.onInvite(invite.trim()).then((ok) => { if (ok) setInvite(""); return ok; });

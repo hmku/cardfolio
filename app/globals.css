@@ -432,6 +432,10 @@ input[type="date"]::-webkit-datetime-edit { padding: 0; }
 .txn-name { min-width: 0; }
 .txn-title { display: flex; align-items: center; gap: 6px; font-weight: 500; overflow-wrap: anywhere; }
 .txn-unreviewed { width: 6px; height: 6px; border-radius: 50%; background: var(--info); flex: none; }
+/* "12 to review": a toggle for "Unreviewed only", with the same dot as unreviewed rows. */
+.review-count { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.review-count::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--info); }
+.review-count[aria-pressed="true"] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 .txn-sub { display: none; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .txn-cat, .txn-acct { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .txn-cat.none { color: var(--due); }

@@ -51,6 +51,12 @@ done and move them to **Done** with the date.
   - Until there's a real sync, rename and close Monarch accounts by hand whenever a card
     opens, changes product or closes in Cardfolio.
 
+- [ ] **Apply migrations `20261212000301`–`20261212000303`** (transfers, manual account
+      `archived_at`, `cardfolio_apply_rule`) before deploying the matching code: Transactions and
+      Cash flow read `transactions.transfer_transaction_id`, Accounts reads
+      `manual_accounts.archived_at`, and "Apply to past" calls `cardfolio_apply_rule`. The first
+      sync after that links past card payments/transfers too (the matcher reads all unlinked ones).
+
 ## Optional setup
 
 - [ ] **Google Sheet copy**: create a Google Cloud service account with the Sheets API,
@@ -108,9 +114,9 @@ done and move them to **Done** with the date.
         cash; an account with no holdings at all is counted at its balance); which Plaid
         subtypes count as Retirement (`RETIREMENT_SUBTYPES` in `app/lib/core/investments.ts`,
         HSAs included); activity type grouping (`activityKind`).
-  - [ ] Net worth history ignores archived manual accounts entirely (also before they were
-        archived); a closed Plaid account carries its last balance forward. Revisit if that
-        reads wrong (e.g. store an archived date).
+  - [ ] A closed Plaid account carries its last balance forward in net worth history. Revisit
+        if that reads wrong. The Investments chart still leaves archived manual investments out
+        entirely; give it the same `archived_at` cut-off as Accounts if that matters.
   - [ ] Idea: backfill investment value history from investment transactions and prices
         (Plaid gives 24 months of transactions but no past balances).
   - [ ] Disconnecting a login deletes its accounts, transactions, holdings and snapshots
@@ -127,18 +133,25 @@ done and move them to **Done** with the date.
         and that linked cards show their short name (e.g. "biz plat HK9").
   - [ ] Check that Plaid's merchant logos (`logo_url`) load; rows fall back to the category
         emoji when they don't.
-  - [ ] Category picks made in bulk count as "set by hand" (never overwritten by rules or sync).
-        Decide whether choosing a category should also mark a transaction reviewed (Monarch does).
   - [ ] Ideas: split a transaction, tags, recurring/subscription detection, a budget per
-        category, CSV export of the filtered list, a "needs review" count on the tab, keyboard
-        shortcuts (j/k, c for category), editing rules in place (today: delete and add again).
-  - [ ] Applying a rule to past transactions loads every candidate row into the browser and
-        updates the matches in batches of 200 ids; at tens of thousands of transactions, move
-        it into a `cardfolio_*` Postgres function.
+        category, keyboard shortcuts (j/k, c for category), the "to review" count on the
+        Transactions tab button itself (today it's in the page's toolbar).
+  - [ ] `cardfolio_apply_rule` (Postgres) and `matchRule` (TypeScript, used by the sync) must
+        stay in step: change both together (`transactionsForRule` is the tested reference).
   - [ ] Cash flow counts uncategorized money in as income and money out as spending. If card
         payments or transfers land uncategorized, they inflate both; fix their category (or add a
         rule) rather than changing the math.
-- [ ] Plaid Phase 3 left: link card payments between accounts (checking → card).
+- [ ] **Transfers follow-ups** (built 2026-12-12, `app/lib/core/transfers.ts`):
+  - [ ] Once a checking account is connected, check the pairs on Transactions (rows tagged
+        "Transfer"; open one to see "Linked to …"). Today only Amex cards are connected, so
+        card payments have no other side and simply keep their transfer category.
+  - [ ] Tune the guesses with real data: a 5-day window, and both sides must look like a
+        transfer (a transfer category, Plaid's TRANSFER_IN/OUT or LOAN_PAYMENTS, or a keyword:
+        payment, pymt, autopay, transfer, xfer, thank you, zelle).
+  - [ ] Idea: link a pair by hand from the drawer ("Link to …") for pairs the matcher misses;
+        today the drawer can only unlink (which also stops the sync relinking them).
+  - [ ] Linking doesn't change the category: a linked pair in an expense category still shows
+        that category in the list (with a "Transfer" tag) but never counts in cash flow.
 - [ ] **Card features from Plaid follow-ups** (built 2026-11-02, see README → "What a linked card adds"):
   - [ ] Recheck the credit matcher once Chase and Sophia's Amex are connected (Transactions tab,
         search "credit"); Amex Platinum/Business Platinum descriptions were checked 2026-11-03.
@@ -198,6 +211,14 @@ done and move them to **Done** with the date.
       history.
 
 ## Done
+- 2026-12-12: Transactions follow-ups: card payments and transfers between the household's
+  accounts are paired after each sync and left out of cash flow (Plaid Phase 3, migration
+  `20261212000301`); choosing a category (one or in bulk) marks it reviewed; the bulk picker
+  can clear the category; a "N to review" toggle counts unreviewed transactions matching the
+  other filters; "Export CSV" downloads the filtered list; rules are edited in place in Manage
+  categories; "Apply to past" runs in Postgres (`cardfolio_apply_rule`, `20261212000303`);
+  net worth history counts an archived manual account through the day it was archived
+  (`manual_accounts.archived_at`, `20261212000302`).
 - 2026-12-12: 5/24 follows the data points instead of 730 days: a card drops off on the first
   day of the month after its 24-month anniversary (`fiveTwentyFourDrop` in
   `app/lib/core/stats.ts`), so the Dec 2024 cards drop Jan 1, 2027, not Dec 8 / Dec 14.

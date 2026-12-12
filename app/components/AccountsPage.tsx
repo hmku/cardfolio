@@ -70,23 +70,25 @@ export function AccountsPage({ context, portfolio, notify, onOpenSettings, onSho
   const rows = useMemo(() => (data ? toRows(portfolio, data.bank, data.manual) : []), [data, portfolio]);
   const mine = useMemo(() => rows.filter((row) => owner === null || row.ownerId === owner), [rows, owner]);
   const active = useMemo(() => mine.filter((row) => !row.manual?.archived), [mine]);
-  const archived = mine.filter((row) => row.manual?.archived);
+  const archived = useMemo(() => mine.filter((row) => row.manual?.archived), [mine]);
   const assets = active.reduce((sum, row) => sum + Math.max(row.balanceCents ?? 0, 0), 0);
   const debts = active.reduce((sum, row) => sum - Math.min(row.balanceCents ?? 0, 0), 0);
   const net = assets - debts;
 
   const chart = useMemo(() => {
     if (!snapshots) return { points: [] as SeriesPoint[], firstDate: null };
-    // Archived manual accounts are left out of the history too (they'd otherwise carry forward forever).
-    const keys = new Set(active.map((row) => row.key));
+    // Archived manual accounts count through the day they were archived (they'd otherwise carry
+    // forward forever); one archived before that date was recorded is left out entirely.
+    const lastDays = new Map(archived.flatMap((row) => (row.manual?.archivedAt ? [[row.key, isoDate(new Date(row.manual.archivedAt))] as const] : [])));
+    const keys = new Set([...active.map((row) => row.key), ...lastDays.keys()]);
     const start = rangeStart(today, range);
-    const loaded = balanceSeries(snapshots, (snapshot) => keys.has(snapshotKey(snapshot)));
+    const loaded = balanceSeries(snapshots, (snapshot) => keys.has(snapshotKey(snapshot)), lastDays);
     // End on today's live balances so the chart and the headline agree.
     const points = withLiveEnd(seriesFrom(loaded, start), today, net);
     // When the history is shorter than the range, say where it starts.
     const firstDate = loaded.length && (!start || loaded[0].date > start) ? loaded[0].date : null;
     return { points, firstDate };
-  }, [snapshots, active, range, today, net]);
+  }, [snapshots, active, archived, range, today, net]);
   const change = periodChange(chart.points);
 
   const selectedRow = selected?.kind === "plaid" ? rows.find((row) => row.key === `p${selected.id}`) : selected?.kind === "manual" && selected.id !== null ? rows.find((row) => row.key === `m${selected.id}`) : undefined;
@@ -129,7 +131,7 @@ export function AccountsPage({ context, portfolio, notify, onOpenSettings, onSho
               <div className="stat"><span className="stat-label">Debts</span><span className="stat-value">{moneyWhole(debts)}</span></div>
             </div>
             <LineChart points={chart.points} label="Net worth" emptyText="Net worth history starts the day an account is connected or a manual balance is saved; a point is added every day." />
-            {chart.firstDate && <p className="hint">History from {fullDate(chart.firstDate)}, when the first account was connected. Archived accounts are left out.</p>}
+            {chart.firstDate && <p className="hint">History from {fullDate(chart.firstDate)}, when the first account was connected. Archived accounts count until the day they were archived.</p>}
           </div>
 
           {groups.map((group) => {

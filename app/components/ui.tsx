@@ -6,6 +6,16 @@ import { useDialogFocus } from "./useDialogFocus";
 
 const PERSON_TONES = ["tone-0", "tone-1"];
 
+/** Saves `text` as a CSV file in the browser's downloads. */
+export function downloadCsv(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Stable color for a cardholder, by their position in the household. */
 export function personTone(sort: number) {
   return PERSON_TONES[sort % PERSON_TONES.length];

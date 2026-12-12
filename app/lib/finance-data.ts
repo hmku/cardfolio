@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FEE_LOOKBACK_DAYS, type CardPlaidData, type CardTransaction, type LinkedCard } from "./core/card-plaid.ts";
 import { addDays, isoDate, parseDate } from "./core/dates.ts";
-import { isDebtType, manualNetWorthCents, transactionOrFilter, transactionsForRule, type CategoryKind, type CategorySource, type RuleField, type StoredRuleTarget } from "./core/finance.ts";
+import { isDebtType, manualNetWorthCents, transactionOrFilter, type CategoryKind, type CategorySource, type RuleField } from "./core/finance.ts";
 import type { ManualKind } from "./core/investments.ts";
 
 /**
@@ -146,41 +146,14 @@ export async function deleteCategoryRule(context: FinanceContext, id: number) {
 }
 
 /**
- * Applies a rule to transactions already stored (new ones get it during sync). Matches the way
- * the sync does (core matchRule), so a more specific rule keeps its transactions, and never
- * touches transactions a person categorized by hand. Resolves to how many changed.
+ * Applies a saved rule to transactions already stored (new ones get it during sync), in the
+ * database (cardfolio_apply_rule, migration 20261212000303). Matches the way the sync does (core
+ * matchRule: a more specific rule keeps its transactions; transactionsForRule is the TypeScript
+ * reference) and never touches transactions a person categorized by hand. Resolves to how many changed.
  */
-export async function applyRuleToExisting(context: FinanceContext, rule: CategoryRule) {
-  if (!rule.matchText.trim()) return 0;
-  const columns = rule.matchField === "merchant" ? ["merchant_name"] : rule.matchField === "name" ? ["name"] : ["merchant_name", "name"];
-  // Narrow down in the database, then let the core matcher pick the winning rule per transaction.
-  const [rules, ...matches] = await Promise.all([
-    loadCategoryRules(context),
-    ...columns.map((column) => pageAll((from, to) => {
-      let query = context.db.from("transactions")
-        .select("id, name, merchant_name, plaid_account_id, category_id, category_source, excluded")
-        .eq("household_id", context.householdId)
-        .ilike(column, containsPattern(rule.matchText))
-        .or("category_source.is.null,category_source.neq.manual");
-      if (rule.plaidAccountId !== null) query = query.eq("plaid_account_id", rule.plaidAccountId);
-      return query.order("id").range(from, to);
-    }, "apply the rule")),
-  ]);
-  const candidates = new Map<number, StoredRuleTarget>();
-  for (const row of matches.flat()) {
-    candidates.set(num(row.id), {
-      id: num(row.id),
-      name: String(row.name),
-      merchantName: text(row.merchant_name),
-      plaidAccountId: num(row.plaid_account_id),
-      categoryId: numOrNull(row.category_id),
-      categorySource: (row.category_source as CategorySource | null) ?? null,
-      excluded: Boolean(row.excluded),
-    });
-  }
-  const ids = transactionsForRule(rule, rules, [...candidates.values()]);
-  await updateTransactionRows(context, ids, { category_id: rule.categoryId, category_source: "rule", ...(rule.setExcluded !== null && { excluded: rule.setExcluded }) }, "apply the rule");
-  return ids.length;
+export async function applyRuleToExisting(context: FinanceContext, rule: Pick<CategoryRule, "id">) {
+  const changed = check(await context.db.rpc("cardfolio_apply_rule", { p_rule: rule.id }), "apply the rule");
+  return Number(changed) || 0;
 }
 
 // ---------- bank logins and accounts ----------
@@ -311,6 +284,8 @@ export type Transaction = {
   notes: string | null;
   excluded: boolean;
   reviewed: boolean;
+  /** The other side of a transfer between the household's own accounts (core/transfers.ts), if linked. */
+  transferId: number | null;
 };
 
 const toTransaction = (row: Row): Transaction => ({
@@ -334,9 +309,10 @@ const toTransaction = (row: Row): Transaction => ({
   notes: text(row.notes),
   excluded: Boolean(row.excluded),
   reviewed: Boolean(row.reviewed),
+  transferId: numOrNull(row.transfer_transaction_id),
 });
 
-const TRANSACTION_COLUMNS = "id, plaid_account_id, plaid_transaction_id, date, authorized_date, amount_cents, currency, name, merchant_name, logo_url, website, plaid_category_primary, plaid_category_detailed, pending, payment_channel, category_id, category_source, notes, excluded, reviewed";
+const TRANSACTION_COLUMNS = "id, plaid_account_id, plaid_transaction_id, date, authorized_date, amount_cents, currency, name, merchant_name, logo_url, website, plaid_category_primary, plaid_category_detailed, pending, payment_channel, category_id, category_source, notes, excluded, reviewed, transfer_transaction_id";
 
 export type TransactionQuery = {
   /** Words that must appear in the merchant, description or notes (case-insensitive). */
@@ -358,10 +334,21 @@ export type TransactionQuery = {
   before?: { date: string; id: number };
 };
 
-/** Transactions newest first (date, then id), filtered. Returns the page and whether more exist. */
-export async function loadTransactions(context: FinanceContext, query: TransactionQuery = {}): Promise<{ transactions: Transaction[]; hasMore: boolean }> {
-  const limit = Math.min(Math.max(query.limit ?? 50, 1), 1000);
-  let request = context.db.from("transactions").select(TRANSACTION_COLUMNS).eq("household_id", context.householdId);
+/** The PostgREST filter methods `filtered` uses. */
+type FilterChain = {
+  ilike(column: string, pattern: string): FilterChain;
+  in(column: string, values: number[]): FilterChain;
+  or(filter: string): FilterChain;
+  gte(column: string, value: string): FilterChain;
+  lte(column: string, value: string): FilterChain;
+  eq(column: string, value: boolean): FilterChain;
+  gt(column: string, value: number): FilterChain;
+  lt(column: string, value: number): FilterChain;
+};
+
+/** A transactions request with the query's filters (and keyset cursor, if any) applied; the same for a page and a count. */
+function filtered<T>(builder: T, query: TransactionQuery): T {
+  let request = builder as unknown as FilterChain;
   for (const word of (query.search || "").split(/\s+/).filter(Boolean)) request = request.ilike("search_text", containsPattern(word));
   if (query.accountIds?.length) request = request.in("plaid_account_id", query.accountIds);
   const orFilter = transactionOrFilter(query.categoryIds, query.before);
@@ -372,27 +359,74 @@ export async function loadTransactions(context: FinanceContext, query: Transacti
   if (query.unreviewedOnly) request = request.eq("reviewed", false);
   if (query.direction === "in") request = request.gt("amount_cents", 0);
   if (query.direction === "out") request = request.lt("amount_cents", 0);
+  return request as unknown as T;
+}
+
+/** Transactions newest first (date, then id), filtered. Returns the page and whether more exist. */
+export async function loadTransactions(context: FinanceContext, query: TransactionQuery = {}): Promise<{ transactions: Transaction[]; hasMore: boolean }> {
+  const limit = Math.min(Math.max(query.limit ?? 50, 1), 1000);
+  const request = filtered(context.db.from("transactions").select(TRANSACTION_COLUMNS).eq("household_id", context.householdId), query);
   // One extra row tells whether there's another page.
   const rows = check(await request.order("date", { ascending: false }).order("id", { ascending: false }).range(0, limit), "load transactions") || [];
   return { transactions: rows.slice(0, limit).map(toTransaction), hasMore: rows.length > limit };
 }
 
+/** Every transaction matching the filters (newest first, paged 1,000 at a time), e.g. for a CSV export. */
+export async function loadAllTransactions(context: FinanceContext, query: TransactionQuery = {}): Promise<Transaction[]> {
+  const all: Transaction[] = [];
+  let before = query.before;
+  for (;;) {
+    const page = await loadTransactions(context, { ...query, limit: 1000, before });
+    all.push(...page.transactions);
+    const last = page.transactions.at(-1);
+    if (!page.hasMore || !last) return all;
+    before = { date: last.date, id: last.id };
+  }
+}
+
+/** How many transactions match the filters (paging ignored), e.g. the "need review" count. */
+export async function countTransactions(context: FinanceContext, query: TransactionQuery = {}): Promise<number> {
+  const request = filtered(context.db.from("transactions").select("id", { count: "exact", head: true }).eq("household_id", context.householdId), { ...query, before: undefined });
+  const result = await request;
+  if (result.error) throw new Error(`Couldn't count transactions: ${result.error.message}`);
+  return result.count ?? 0;
+}
+
+/** One transaction by id, or null when it's gone (e.g. the other side of a transfer). */
+export async function loadTransaction(context: FinanceContext, id: number): Promise<Transaction | null> {
+  const row = check(await context.db.from("transactions").select(TRANSACTION_COLUMNS).eq("household_id", context.householdId).eq("id", id).maybeSingle(), "load the transaction");
+  return row ? toTransaction(row as Row) : null;
+}
+
+/**
+ * Unlinks a transfer pair (both rows, in one statement) and marks both so the sync never links
+ * them again. Each side counts in cash flow again by its category.
+ */
+export async function unlinkTransfer(context: FinanceContext, transaction: Pick<Transaction, "id" | "transferId">) {
+  const ids = [transaction.id, ...(transaction.transferId === null ? [] : [transaction.transferId])];
+  check(await context.db.from("transactions").update({ transfer_transaction_id: null, transfer_dismissed: true }).eq("household_id", context.householdId).in("id", ids), "unlink the transfer");
+}
+
 /** Every transaction in a date range with only what cash flow needs (paged past 1,000 rows); `merchant` is the merchant name, else the description. */
 export async function loadCashFlowTransactions(context: FinanceContext, from: string, to: string) {
   const rows = await pageAll((start, end) => context.db.from("transactions")
-    .select("id, date, amount_cents, category_id, excluded, plaid_account_id, merchant_name, name, logo_url")
+    .select("id, date, amount_cents, category_id, excluded, plaid_account_id, merchant_name, name, logo_url, transfer_transaction_id")
     .eq("household_id", context.householdId).gte("date", from).lte("date", to)
     .order("date").order("id").range(start, end), "load cash flow");
-  return rows.map((row) => ({ id: num(row.id), date: String(row.date), amountCents: num(row.amount_cents), categoryId: numOrNull(row.category_id), excluded: Boolean(row.excluded), plaidAccountId: num(row.plaid_account_id), merchant: text(row.merchant_name) || text(row.name), logoUrl: text(row.logo_url) || null }));
+  return rows.map((row) => ({ id: num(row.id), date: String(row.date), amountCents: num(row.amount_cents), categoryId: numOrNull(row.category_id), excluded: Boolean(row.excluded), transferId: numOrNull(row.transfer_transaction_id), plaidAccountId: num(row.plaid_account_id), merchant: text(row.merchant_name) || text(row.name), logoUrl: text(row.logo_url) || null }));
 }
 
 export type TransactionPatch = { categoryId?: number | null; notes?: string | null; excluded?: boolean; reviewed?: boolean };
 
-function patchValues(patch: TransactionPatch) {
+/**
+ * The columns a patch writes. Choosing a category (one or many transactions) also marks them
+ * reviewed, as in Monarch, unless the patch says otherwise.
+ */
+export function transactionPatchValues(patch: TransactionPatch) {
   return {
     // A person's category choice is never overwritten by later syncs or rules.
     // Clearing it ("Uncategorized") is a choice too, so it's recorded as manual as well.
-    ...(patch.categoryId !== undefined && { category_id: patch.categoryId, category_source: "manual" }),
+    ...(patch.categoryId !== undefined && { category_id: patch.categoryId, category_source: "manual", reviewed: true }),
     ...(patch.notes !== undefined && { notes: patch.notes?.trim() || null }),
     ...(patch.excluded !== undefined && { excluded: patch.excluded }),
     ...(patch.reviewed !== undefined && { reviewed: patch.reviewed }),
@@ -400,13 +434,13 @@ function patchValues(patch: TransactionPatch) {
 }
 
 export async function updateTransaction(context: FinanceContext, id: number, patch: TransactionPatch): Promise<Transaction> {
-  const row = check(await context.db.from("transactions").update(patchValues(patch)).eq("household_id", context.householdId).eq("id", id).select(TRANSACTION_COLUMNS).single(), "save the transaction");
+  const row = check(await context.db.from("transactions").update(transactionPatchValues(patch)).eq("household_id", context.householdId).eq("id", id).select(TRANSACTION_COLUMNS).single(), "save the transaction");
   return toTransaction(row as Row);
 }
 
 /** The same change on many transactions (bulk recategorize, mark reviewed). */
 export async function updateTransactions(context: FinanceContext, ids: number[], patch: TransactionPatch) {
-  await updateTransactionRows(context, ids, patchValues(patch), "save the transactions");
+  await updateTransactionRows(context, ids, transactionPatchValues(patch), "save the transactions");
 }
 
 /** Writes the same columns to these transactions, 200 ids per request (they go in the URL). */
@@ -552,10 +586,12 @@ export type ManualAccount = {
   personId: number | null;
   notes: string | null;
   archived: boolean;
+  /** When it was archived (set by the database when `archived` turns on), or null. */
+  archivedAt: string | null;
   sort: number;
 };
 
-export type ManualAccountDraft = Partial<Omit<ManualAccount, "id" | "balanceUpdatedAt">>;
+export type ManualAccountDraft = Partial<Omit<ManualAccount, "id" | "balanceUpdatedAt" | "archivedAt">>;
 
 const toManual = (row: Row): ManualAccount => ({
   id: num(row.id),
@@ -568,6 +604,7 @@ const toManual = (row: Row): ManualAccount => ({
   personId: numOrNull(row.person_id),
   notes: text(row.notes),
   archived: Boolean(row.archived),
+  archivedAt: text(row.archived_at),
   sort: num(row.sort),
 });
 

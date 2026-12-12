@@ -53,7 +53,7 @@ function BankSection({ portfolio, plaid, today, onAccept, onDismiss }: { portfol
         {payment.dueDate && <><dt>Due</dt><dd>{shortDate(payment.dueDate)}{payment.daysLeft !== null && payment.daysLeft >= 0 ? ` (${inDays(payment.daysLeft)})` : ""}{payment.minimumCents ? ` · minimum ${money(payment.minimumCents)}` : ""}</dd></>}
         {payment.lastPaymentCents !== null && payment.lastPaymentDate && <><dt>Last payment</dt><dd><span className="num">{money(payment.lastPaymentCents)}</span> on {shortDate(payment.lastPaymentDate)}</dd></>}
         {bonus && <><dt>Bonus spend</dt><dd>{bonusProgressText(bonus)}</dd></>}
-        {fee && <><dt>Annual fee</dt><dd>{feePostingText(fee).replace(/^fee /, "")}</dd></>}
+        {fee && <><dt>Annual fee</dt><dd>{feePostingText(fee, today).replace(/^fee /, "")}</dd></>}
       </dl>
       {warning && <p className="bank-note">{warning}</p>}
       {bonus && <p className="bank-note">Counts posted purchases since approval; fees, interest and transfers are left out and refunds aren&apos;t subtracted, so the issuer&apos;s total can differ.</p>}

@@ -64,7 +64,7 @@ export function linkedCard(data: CardPlaidData, accountId: number) {
 
 /** How many days before the due date an unpaid statement shows in To do. */
 export const PAYMENT_WINDOW_DAYS = 5;
-/** Ignore leftovers under $1 (rounding, small adjustments). */
+/** Ignore leftovers under $1 (rounding, small adjustments); also the slack when matching amounts. */
 const PAYMENT_TOLERANCE_CENTS = 100;
 
 /** A payment to the card: money in that Plaid categorizes as a loan payment or that says "payment". */
@@ -331,7 +331,8 @@ export const suggestionKey = (transactionId: number, creditId: number) => `${tra
  * MAX_AMOUNT_RATIO × the credit, on a credit not already used up this period. Each
  * transaction suggests at most one credit (the best text match). `handled` holds keys a
  * person dismissed or accepted; a transaction is also skipped when a Plaid-sourced use in
- * that period is dated on or after it (it was accepted on another device).
+ * that period is dated on or after it (it was accepted on another device), or when it fits in
+ * what's left of a use marked by hand (the bank confirming that use).
  */
 export function creditSuggestions(portfolio: Portfolio, data: CardPlaidData, today: Date, handled: ReadonlySet<string> = new Set()): CreditSuggestion[] {
   const suggestions: CreditSuggestion[] = [];
@@ -343,6 +344,8 @@ export function creditSuggestions(portfolio: Portfolio, data: CardPlaidData, tod
   };
   // Running totals so two postings for one credit don't both claim the full amount.
   const pendingUse = new Map<string, number>();
+  // What's left of uses marked by hand for postings to account for, by credit, card and period.
+  const byHandLeft = new Map<string, number>();
   const transactions = [...data.transactions].sort((left, right) => left.date.localeCompare(right.date) || left.id - right.id);
   for (const transaction of transactions) {
     if (transaction.pending || !couldBeCredit(transaction)) continue;
@@ -365,6 +368,14 @@ export function creditSuggestions(portfolio: Portfolio, data: CardPlaidData, tod
     if (period.key !== state.period.key) continue;
     if (state.uses.some((use) => use.source === "plaid" && use.usedOn && use.usedOn >= transaction.date)) continue;
     const useKey = `${credit.id}:${holding.id}:${period.key}`;
+    // Postings that fit in what was marked used by hand are the bank confirming it (see
+    // creditConfirmations), not more use to add on top.
+    const byHand = byHandLeft.get(useKey) ?? state.uses.reduce((total, use) => total + (use.source === "plaid" ? 0 : use.amountCents), 0);
+    if (transaction.amountCents <= byHand + PAYMENT_TOLERANCE_CENTS && byHand > 0) {
+      byHandLeft.set(useKey, byHand - transaction.amountCents);
+      continue;
+    }
+    byHandLeft.set(useKey, byHand);
     const usedCents = pendingUse.get(useKey) ?? state.usedCents;
     if (usedCents >= credit.amountCents) continue;
     const recordCents = Math.min(credit.amountCents, usedCents + transaction.amountCents);
@@ -405,18 +416,43 @@ export type CreditConfirmation = {
 export const confirmationKey = (creditId: number, holdingId: number, periodKey: string) => `${creditId}:${holdingId}:${periodKey}`;
 
 /**
+ * The credit a money-in posting on an account confirms, and the card product it's for: the
+ * best match among the credits of the product held that day, or else of an earlier product on
+ * the account (a statement credit can post after an upgrade or downgrade, or after closing).
+ */
+function postingMatch(portfolio: Portfolio, accountId: number, transaction: CardTransaction) {
+  const held = portfolio.holdingsOf(accountId).filter((holding) => holding.startedOn <= transaction.date);
+  for (let index = held.length - 1; index >= 0; index--) {
+    const credit = creditForPosting(portfolio, held[index], transaction);
+    if (credit) return { credit, holding: held[index] };
+  }
+  return null;
+}
+
+/**
  * Checks credits marked used by hand (or imported) on linked cards against the statement
  * credits the bank posted: for each tracked credit whose current period has a use that didn't
- * come from Plaid, the matching money-in postings on that card in that period (each posting
- * counts for the credit it best matches, as in suggestions). Uses accepted from a bank suggestion are confirmed by definition and skipped,
- * as are cards whose older history Plaid is still fetching. Keyed by `${creditId}:${holdingId}`.
+ * come from Plaid, the matching money-in postings on that account in that period, across all
+ * the Plaid cards linked to it (each posting counts for one credit, see postingMatch). Uses
+ * accepted from a bank suggestion are confirmed by definition and skipped, as are accounts
+ * whose older history Plaid is still fetching. Keyed by `${creditId}:${holdingId}`.
  */
 export function creditConfirmations(portfolio: Portfolio, data: CardPlaidData, today: Date): Map<string, CreditConfirmation> {
   const confirmations = new Map<string, CreditConfirmation>();
-  for (const card of data.cards) {
-    if (card.historyComplete === false) continue;
-    const postings = data.transactions.filter((transaction) => transaction.plaidAccountId === card.plaidAccountId && couldBeCredit(transaction));
-    for (const holding of portfolio.holdingsOf(card.accountId)) {
+  const cardsByAccount = new Map<number, LinkedCard[]>();
+  for (const card of data.cards) cardsByAccount.set(card.accountId, [...(cardsByAccount.get(card.accountId) || []), card]);
+  for (const [accountId, cards] of cardsByAccount) {
+    if (cards.some((card) => card.historyComplete === false)) continue;
+    const plaidIds = new Set(cards.map((card) => card.plaidAccountId));
+    const postingsFor = new Map<string, CardTransaction[]>();
+    for (const transaction of data.transactions) {
+      if (!plaidIds.has(transaction.plaidAccountId) || !couldBeCredit(transaction)) continue;
+      const match = postingMatch(portfolio, accountId, transaction);
+      if (!match) continue;
+      const key = `${match.credit.id}:${match.holding.id}`;
+      postingsFor.set(key, [...(postingsFor.get(key) || []), transaction]);
+    }
+    for (const holding of portfolio.holdingsOf(accountId)) {
       for (const credit of portfolio.credits) {
         if (credit.productId !== holding.productId || credit.mode !== "track") continue;
         const state = creditState(portfolio, credit, holding, today);
@@ -425,9 +461,9 @@ export function creditConfirmations(portfolio: Portfolio, data: CardPlaidData, t
         if (!byHand.length) continue;
         const from = isoDate(state.period.start);
         const to = isoDate(state.period.end);
-        const matched = postings.filter((transaction) => transaction.date >= from && transaction.date <= to
-          && holdingOn(portfolio, card.accountId, transaction.date)?.id === holding.id
-          && creditForPosting(portfolio, holding, transaction)?.id === credit.id);
+        const matched = (postingsFor.get(`${credit.id}:${holding.id}`) || [])
+          .filter((transaction) => transaction.date >= from && transaction.date <= to)
+          .sort((left, right) => left.date.localeCompare(right.date) || left.id - right.id);
         const postedCents = matched.reduce((total, transaction) => total + transaction.amountCents, 0);
         const markedOn = byHand.map((use) => use.usedOn).filter((date): date is string => Boolean(date)).sort().at(-1) ?? null;
         const marked = parseDate(markedOn);

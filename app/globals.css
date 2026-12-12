@@ -152,7 +152,7 @@ th.credit.muted .cname { color: var(--muted); font-weight: 500; }
 th.credit.due-col { background: var(--due-bg); }
 th.credit.due-col .cmeta { color: var(--due); font-weight: 600; }
 tfoot td.credit.due-col { background: var(--due-bg); color: var(--due); font-weight: 600; }
-.cell { width: 34px; height: 30px; border-radius: 7px; border: 1.5px solid var(--line); background: var(--surface); display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cell { position: relative; width: 34px; height: 30px; border-radius: 7px; border: 1.5px solid var(--line); background: var(--surface); display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .cell:hover { border-color: var(--faint); }
 .cell.used { background: var(--used-bg); border-color: var(--used); color: var(--used); }
 .cell.partial { background: var(--partial-bg); border-color: var(--partial); color: var(--partial); width: 46px; font-size: 11px; }
@@ -620,9 +620,9 @@ button.cf-flow-label:hover, button.cf-flow-label:focus-visible { background: var
   .suggestion .inline-actions { margin-left: auto; }
 }
 .cell.suggested { box-shadow: 0 0 0 2px var(--used-bg); border-color: var(--used); border-style: dashed; }
-/* Bank check of a credit marked used: a corner mark inside the cell, so the grid never shifts.
-   Confirmed is a small calm dot, waiting a faint ring, missing a larger amber dot. */
-.cell { position: relative; }
+/* Bank check of a credit marked used: an absolutely placed corner mark, so the grid never shifts.
+   Confirmed is a small calm dot inside the corner, waiting a faint ring, missing a larger amber
+   dot over the corner. */
 .bank-mark { position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; pointer-events: none; }
 .bank-mark.confirmed { background: var(--used); opacity: .8; }
 .bank-mark.waiting { border: 1px solid var(--faint); opacity: .7; }

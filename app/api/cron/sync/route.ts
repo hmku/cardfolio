@@ -1,6 +1,6 @@
 import { plaidConfigured } from "@/db/plaid";
 import { syncDate, syncHousehold, writeSnapshots } from "@/db/plaid-sync";
-import { adminClient, isCronRequest } from "@/db/storage";
+import { adminClient, errorMessage, isCronRequest } from "@/db/storage";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -26,7 +26,7 @@ export async function GET(request: Request) {
       const { items, snapshots } = await syncHousehold({ db, householdId }, { today: date });
       results.push({ householdId, snapshots, items: items.map((item) => ({ itemId: item.itemId, ok: item.ok, error: item.error, products: item.products, transactions: item.transactions })) });
     } catch (reason) {
-      results.push({ householdId, error: reason instanceof Error ? reason.message : "Sync failed" });
+      results.push({ householdId, error: errorMessage(reason, "Sync failed") });
     }
   }
   return Response.json({ date, results });

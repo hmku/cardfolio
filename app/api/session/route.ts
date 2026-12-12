@@ -1,4 +1,4 @@
-import { errorResponse, householdMembers, inviteMember, requireHousehold } from "@/db/storage";
+import { errorResponse, householdMembers, inviteMember, readJson, requireHousehold } from "@/db/storage";
 import { googleSheetConfigured } from "@/db/google-sheet";
 
 export const runtime = "nodejs";
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const context = await requireHousehold(request);
-    const body = await request.json() as Record<string, unknown>;
+    const body = await readJson<Record<string, unknown>>(request);
     if (body.action !== "invite") throw new Response("Unknown action", { status: 400 });
     await inviteMember(context, body.email);
     return Response.json(await householdMembers(context));

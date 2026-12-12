@@ -1,4 +1,4 @@
-import { errorResponse, requireHousehold } from "@/db/storage";
+import { errorResponse, readJson, requireHousehold } from "@/db/storage";
 
 export const runtime = "nodejs";
 
@@ -8,7 +8,7 @@ type Body = { endpoint?: string; keys?: { p256dh?: string; auth?: string } };
 export async function POST(request: Request) {
   try {
     const context = await requireHousehold(request);
-    const body = await request.json() as Body;
+    const body = await readJson<Body>(request);
     if (!body.endpoint?.startsWith("https://") || !body.keys?.p256dh || !body.keys?.auth) throw new Response("That browser subscription looks incomplete", { status: 400 });
     const { error } = await context.db.from("push_subscriptions").upsert({
       household_id: context.householdId,
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const context = await requireHousehold(request);
-    const { endpoint } = await request.json() as Body;
+    const { endpoint } = await readJson<Body>(request);
     if (endpoint) {
       const { error } = await context.db.from("push_subscriptions").delete().eq("user_id", context.user.id).eq("endpoint", endpoint);
       if (error) throw error;

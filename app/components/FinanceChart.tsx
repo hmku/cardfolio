@@ -19,7 +19,7 @@ const PAD = { top: 10, right: 12, bottom: 24, left: 56 };
 
 /**
  * A single-series line chart of daily balances (oldest first) with a crosshair tooltip,
- * arrow-key navigation and a "Show data" table. Fewer than two points shows a note instead.
+ * arrow-key navigation and a "Show as table" list. Fewer than two points shows a note instead.
  */
 export function LineChart({ points, label, height = 190, emptyText }: { points: SeriesPoint[]; label: string; height?: number; emptyText?: string }) {
   const [wrap, width] = useWidth<HTMLDivElement>();
@@ -124,7 +124,7 @@ export function LineChart({ points, label, height = 190, emptyText }: { points: 
         )}
       </div>
       <details className="fchart-table">
-        <summary>Show data</summary>
+        <summary>Show as table</summary>
         <div className="fchart-table-scroll">
           <table>
             <thead><tr><th>Date</th><th className="r">Balance</th></tr></thead>

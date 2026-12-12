@@ -26,7 +26,7 @@ import { TransactionsPage } from "./TransactionsPage";
 import type { FinanceContext } from "../lib/finance-data";
 import { CheckIcon, Dot, personTone, Toast, type ToastMessage } from "./ui";
 import { DEFAULT_TRANSACTION_FILTERS, type TransactionFilters } from "../lib/presentation/transaction-view";
-import { money, shortDate } from "../lib/presentation/format";
+import { money, recentDate, shortDate } from "../lib/presentation/format";
 
 /** `userId` keys the session: token refreshes don't reload anything (API calls read the latest token). */
 type Props = { db: SupabaseClient; userId: string; onSignOut: () => Promise<void> };
@@ -392,7 +392,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
               <span className="facts">
                 <span><b className="num">{stats.open}</b> open</span>
                 <span><b className="num">{stats.closed}</b> closed</span>
-                <span>5/24 <b className="num">{stats.fiveTwentyFour.count}</b>{stats.fiveTwentyFour.nextDrop ? `, drops ${shortDate(stats.fiveTwentyFour.nextDrop)}` : ""}</span>
+                <span>5/24 <b className="num">{stats.fiveTwentyFour.count}</b>{stats.fiveTwentyFour.nextDrop ? `, drops ${recentDate(stats.fiveTwentyFour.nextDrop, today)}` : ""}</span>
                 {stats.pending > 0 && <span><b className="num">{stats.pending}</b> pending</span>}
               </span>
             </div>

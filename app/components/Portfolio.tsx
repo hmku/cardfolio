@@ -221,7 +221,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
       return;
     }
     if (state.kind === "used") setUse(target, null, "Cleared");
-    else setUse(target, target.credit.amountCents, "Marked used:");
+    else setUse(target, state.kind === "off" ? target.credit.amountCents : state.amountCents, "Marked used:");
   }
 
   function setEnrolled(target: CellTarget, enrolled: boolean) {
@@ -254,14 +254,15 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
   }, [portfolio, search]);
 
   // Bank details for Plaid-linked cards (null when none are linked or Plaid isn't set up).
-  const cardPlaid = useCardPlaid(financeContext, portfolio, today);
+  const cardPlaid = useCardPlaid(financeContext, portfolio, today, email);
   const plaid = cardPlaid.view;
   const due = useMemo(() => (portfolio ? dueItems(portfolio, today, include, plaid?.payments) : []), [portfolio, today, include, plaid]);
-  // Credits marked used by hand whose statement credit never showed up on the linked card.
+  // Credits marked used by hand whose statement credit never showed up on the linked card, this
+  // period or (for two weeks after it ends) the previous one.
   const handledChecks = cardPlaid.handled;
-  const checks = useMemo(() => (portfolio && plaid ? [...plaid.confirmations.values()].filter((confirmation) => {
+  const checks = useMemo(() => (portfolio && plaid ? [...plaid.previousConfirmations, ...plaid.confirmations.values()].filter((confirmation) => {
     const account = portfolio.account(confirmation.holding.accountId);
-    return confirmation.status === "missing" && !handledChecks.has(confirmation.key) && !!account && include(account);
+    return confirmation.needsCheck && !handledChecks.has(confirmation.key) && !!account && include(account);
   }) : []), [portfolio, plaid, include, handledChecks]);
   /** Which bank-check marks the Credits grid shows, for its legend. */
   const bankMarks = useMemo(() => new Set(plaid ? [...plaid.confirmations.values()].map((confirmation) => confirmation.status) : []), [plaid]);
@@ -516,7 +517,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
           anchor={menu.anchor}
           heading={holdingName(portfolio, menu.target.holding)}
           onClose={() => setMenu(null)}
-          onUse={(amountCents) => { setMenu(null); setUse(menu.target, amountCents, amountCents === null ? "Cleared" : amountCents >= menu.target.credit.amountCents ? "Marked used:" : `Logged ${money(amountCents)} of`); }}
+          onUse={(amountCents) => { setMenu(null); setUse(menu.target, amountCents, amountCents === null ? "Cleared" : amountCents >= (menuState.kind === "off" ? menu.target.credit.amountCents : menuState.amountCents) ? "Marked used:" : `Logged ${money(amountCents)} of`); }}
           onEnroll={(enrolled) => { setMenu(null); setEnrolled(menu.target, enrolled); }}
         />
       )}

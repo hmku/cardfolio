@@ -82,6 +82,16 @@ export type Credit = {
   startsOn: string | null;
   endsOn: string | null;
   sort: number;
+  /**
+   * Extra comma-separated phrases that identify the credit's statement credits on a bank feed,
+   * used in addition to the built-in alias or the credit's name (see creditKeywords).
+   */
+  matchKeywords?: string | null;
+  /**
+   * A monthly credit's amount in particular months, by month number (1-12) in cents: Uber Cash
+   * is {12: 3500}. Other months use `amountCents` (see creditAmount).
+   */
+  amountOverrides?: Partial<Record<number, number>> | null;
 };
 
 export type CreditUse = {
@@ -93,6 +103,8 @@ export type CreditUse = {
   usedOn: string | null;
   recordedBy: string | null;
   source: UseSource;
+  /** When the row was saved (ISO timestamp); only loaded from the database. */
+  createdAt?: string | null;
 };
 
 export type OptOut = { creditId: number; holdingId: number };

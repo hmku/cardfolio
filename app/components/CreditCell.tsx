@@ -49,7 +49,7 @@ export function confirmationShort(confirmation: CreditConfirmation) {
 }
 
 /** One credit on one card. Tap toggles used; press-and-hold or right-click opens more options. */
-export function CreditCell({ credit, state, due, label, onToggle, onMenu, suggested, confirmation }: CellProps) {
+export function CreditCell({ state, due, label, onToggle, onMenu, suggested, confirmation }: CellProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -72,7 +72,7 @@ export function CreditCell({ credit, state, due, label, onToggle, onMenu, sugges
   } else if (state.kind === "partial") {
     className += " partial";
     content = <span className="num">{money(state.usedCents)}</span>;
-    description = `${money(state.usedCents)} of ${money(credit.amountCents)} used`;
+    description = `${money(state.usedCents)} of ${money(state.amountCents)} used`;
   }
   if (due) className += " due";
   if (suggested) className += " suggested";
@@ -128,6 +128,8 @@ type MenuProps = {
 
 export function CreditMenu({ credit, state, heading, anchor, onUse, onEnroll, onClose }: MenuProps) {
   const [amount, setAmount] = useState(state.kind === "partial" ? String(state.usedCents / 100) : "");
+  // This period's amount (a monthly credit can be worth more in some months).
+  const fullCents = state.kind === "off" ? credit.amountCents : state.amountCents;
   const panel = useRef<HTMLDivElement>(null);
   useDialogFocus(panel, onClose);
 
@@ -138,7 +140,7 @@ export function CreditMenu({ credit, state, heading, anchor, onUse, onEnroll, on
     event.preventDefault();
     const dollars = Number(amount);
     if (!dollars || dollars <= 0) return;
-    onUse(Math.min(Math.round(dollars * 100), credit.amountCents));
+    onUse(Math.min(Math.round(dollars * 100), fullCents));
   };
 
   return (
@@ -146,14 +148,14 @@ export function CreditMenu({ credit, state, heading, anchor, onUse, onEnroll, on
       <div className="menu-scrim" onClick={onClose} />
       <div ref={panel} tabIndex={-1} className="pop" role="dialog" aria-modal="true" aria-label={`${credit.name} options`} style={{ left, top, width }}>
         <div>
-          <h3>{credit.name} · {money(credit.amountCents)}</h3>
+          <h3>{credit.name} · {money(fullCents)}</h3>
           <p>{heading}{state.kind !== "off" && ` · ${state.period.label} ends ${shortDate(state.period.end)}`}</p>
         </div>
         {state.kind !== "off" && (
           <>
-            <button type="button" className="opt" onClick={() => onUse(credit.amountCents)}>Used in full ({money(credit.amountCents)})</button>
+            <button type="button" className="opt" onClick={() => onUse(fullCents)}>Used in full ({money(fullCents)})</button>
             <form onSubmit={savePartial}>
-              <input id="partial-amount" type="number" min="0.01" step="0.01" max={credit.amountCents / 100} inputMode="decimal" placeholder="Amount used ($)" aria-label="Amount used in dollars" value={amount} onChange={(event) => setAmount(event.target.value)} />
+              <input id="partial-amount" type="number" min="0.01" step="0.01" max={fullCents / 100} inputMode="decimal" placeholder="Amount used ($)" aria-label="Amount used in dollars" value={amount} onChange={(event) => setAmount(event.target.value)} />
               <button type="submit" className="btn small">Save</button>
             </form>
           </>

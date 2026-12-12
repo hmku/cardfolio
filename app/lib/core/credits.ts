@@ -40,6 +40,28 @@ export function creditPeriod(cadence: Credit["cadence"], today: Date, accountApp
   return { key: String(year), label: String(year), start: new Date(year, 0, 1, 12), end: new Date(year, 11, 31, 12) };
 }
 
+/**
+ * What a credit is worth in the period containing `inPeriod`: a monthly credit's override for
+ * that month (`amountOverrides`, e.g. Uber Cash's $35 in December) or else its usual amount.
+ * Overrides only apply to monthly credits.
+ */
+export function creditAmount(credit: Pick<Credit, "amountCents" | "cadence" | "amountOverrides">, inPeriod: Date) {
+  if (credit.cadence !== "monthly" || !credit.amountOverrides) return credit.amountCents;
+  const override = credit.amountOverrides[inPeriod.getMonth() + 1];
+  return override && override > 0 ? override : credit.amountCents;
+}
+
+/** Parses saved month overrides ({"12": 3500}): months 1-12 with a positive whole-cent amount. */
+export function parseAmountOverrides(value: unknown): Credit["amountOverrides"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const result: Record<number, number> = {};
+  for (const [key, cents] of Object.entries(value)) {
+    const month = Number(key);
+    if (Number.isInteger(month) && month >= 1 && month <= 12 && typeof cents === "number" && Number.isFinite(cents) && cents > 0) result[month] = Math.round(cents);
+  }
+  return Object.keys(result).length ? result : null;
+}
+
 export function periodFor(portfolio: Portfolio, credit: Credit, holding: Holding | null, today: Date) {
   const account = holding ? portfolio.account(holding.accountId) : null;
   return creditPeriod(credit.cadence, today, account?.approvedOn);
@@ -68,17 +90,19 @@ export function eligibleHoldings(portfolio: Portfolio, credit: Credit, today: Da
 
 export type CreditState =
   | { kind: "off" }
-  | { kind: "open" | "partial" | "used"; period: Period; usedCents: number; uses: CreditUse[]; daysLeft: number; auto?: boolean };
+  /** `amountCents` is the credit's amount in this period (see creditAmount). */
+  | { kind: "open" | "partial" | "used"; period: Period; amountCents: number; usedCents: number; uses: CreditUse[]; daysLeft: number; auto?: boolean };
 
 export function creditState(portfolio: Portfolio, credit: Credit, holding: Holding, today: Date): CreditState {
   if (credit.mode === "skip" || portfolio.optedOut(credit.id, holding.id)) return { kind: "off" };
   const period = periodFor(portfolio, credit, holding, today);
   const uses = portfolio.usesFor(credit.id, holding.id, period.key);
   const usedCents = uses.reduce((total, use) => total + use.amountCents, 0);
+  const amountCents = creditAmount(credit, period.start);
   // An always-used credit counts as used unless something was recorded for this period.
-  if (credit.mode === "auto" && !uses.length) return { kind: "used", period, usedCents: credit.amountCents, uses, daysLeft: daysBetween(today, period.end), auto: true };
-  const kind = usedCents <= 0 ? "open" : usedCents >= credit.amountCents ? "used" : "partial";
-  return { kind, period, usedCents, uses, daysLeft: daysBetween(today, period.end) };
+  if (credit.mode === "auto" && !uses.length) return { kind: "used", period, amountCents, usedCents: amountCents, uses, daysLeft: daysBetween(today, period.end), auto: true };
+  const kind = usedCents <= 0 ? "open" : usedCents >= amountCents ? "used" : "partial";
+  return { kind, period, amountCents, usedCents, uses, daysLeft: daysBetween(today, period.end) };
 }
 
 export const DUE_WINDOW_DAYS = 31;
@@ -94,7 +118,7 @@ export function creditSummary(portfolio: Portfolio, credit: Credit, holdings: Ho
   return {
     used: enrolled.filter((state) => state.kind === "used").length,
     enrolled: enrolled.length,
-    remainingCents: enrolled.reduce((total, state) => total + ("usedCents" in state ? Math.max(0, credit.amountCents - state.usedCents) : 0), 0),
+    remainingCents: enrolled.reduce((total, state) => total + ("usedCents" in state ? Math.max(0, state.amountCents - state.usedCents) : 0), 0),
   };
 }
 
@@ -108,5 +132,5 @@ export function creditColumn(portfolio: Portfolio, credit: Credit, holdings: Hol
   const daysLeft = daysBetween(today, period.end);
   const summary = creditSummary(portfolio, credit, holdings, today);
   const due = credit.mode === "track" && credit.remind && credit.cadence !== "card_year" && summary.used < summary.enrolled && daysLeft <= DUE_WINDOW_DAYS;
-  return { period, daysLeft, summary, due };
+  return { period, daysLeft, summary, due, amountCents: creditAmount(credit, period.start) };
 }

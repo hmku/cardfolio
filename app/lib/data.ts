@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { parseAmountOverrides } from "./core/credits.ts";
 import { isoDate } from "./core/dates.ts";
 import {
   isLast4,
@@ -100,6 +101,9 @@ export async function loadPortfolio(db: SupabaseClient, householdId: string): Pr
       startsOn: text(row.starts_on),
       endsOn: text(row.ends_on),
       sort: num(row.sort),
+      // Absent until migrations 20261212000202/203 are applied.
+      matchKeywords: text(row.match_keywords),
+      amountOverrides: parseAmountOverrides(row.amount_overrides),
     })),
     uses: uses.map((row) => ({
       id: num(row.id),
@@ -110,6 +114,7 @@ export async function loadPortfolio(db: SupabaseClient, householdId: string): Pr
       usedOn: text(row.used_on),
       recordedBy: text(row.recorded_by),
       source: row.source as "manual" | "import" | "plaid",
+      createdAt: text(row.created_at),
     })),
     optOuts: optOuts.map((row) => ({ creditId: num(row.credit_id), holdingId: num(row.account_product_id) })),
     rules: rules.map((row) => ({
@@ -162,7 +167,7 @@ export async function setOptOut(context: Context, creditId: number, holdingId: n
   }
 }
 
-export type CreditDraft = Pick<Credit, "productId" | "name" | "amountCents" | "cadence" | "remind" | "mode">;
+export type CreditDraft = Pick<Credit, "productId" | "name" | "amountCents" | "cadence" | "remind" | "mode" | "matchKeywords" | "amountOverrides">;
 
 export async function saveCredit(context: Context, id: number | null, draft: Partial<CreditDraft>) {
   const { db, householdId } = context;
@@ -173,6 +178,9 @@ export async function saveCredit(context: Context, id: number | null, draft: Par
     ...(draft.cadence !== undefined && { cadence: draft.cadence }),
     ...(draft.remind !== undefined && { remind: draft.remind }),
     ...(draft.mode !== undefined && { mode: draft.mode }),
+    // Only sent when edited, so saving other fields works before these columns exist.
+    ...(draft.matchKeywords !== undefined && { match_keywords: draft.matchKeywords?.trim() || null }),
+    ...(draft.amountOverrides !== undefined && { amount_overrides: parseAmountOverrides(draft.amountOverrides) }),
   };
   if (id === null) check(await db.from("credits").insert({ household_id: householdId, ...values }), "add the credit");
   else check(await db.from("credits").update(values).eq("household_id", householdId).eq("id", id), "save the credit");

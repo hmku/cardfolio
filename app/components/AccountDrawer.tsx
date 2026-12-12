@@ -408,14 +408,14 @@ export function AccountDrawer(props: Props) {
               const status = state.kind === "off" ? "Not enrolled"
                 : state.kind === "used" && state.auto ? "Always used"
                 : state.kind === "used" ? `Used${state.uses.at(-1)?.recordedBy ? ` · marked by ${state.uses.at(-1)?.recordedBy}` : ""}`
-                : state.kind === "partial" ? `${money(state.usedCents)} of ${money(credit.amountCents)} used` : "Not used yet";
+                : state.kind === "partial" ? `${money(state.usedCents)} of ${money(state.amountCents)} used` : "Not used yet";
               return (
                 <div key={credit.id} className="inline-credit">
                   <CreditCell credit={credit} state={state} due={creditIsDue(credit, state)} label={credit.name}
                     onToggle={() => props.onToggle({ credit, holding: current })} onMenu={(anchor) => props.onMenu({ credit, holding: current }, anchor)}
                     suggested={props.plaid?.suggestions.some((suggestion) => suggestion.credit.id === credit.id && suggestion.holding.id === current.id)}
                     confirmation={confirmation} />
-                  <span className="grow">{credit.name} · {money(credit.amountCents)}
+                  <span className="grow">{credit.name} · {money(state.kind === "off" ? credit.amountCents : state.amountCents)}
                     <small>{status}{confirmation && <span className={`bank-check ${confirmation.status}`}> · {confirmationShort(confirmation)}</span>}{state.kind !== "off" && ` · ${state.period.label} ends ${shortDate(state.period.end)}`}</small>
                   </span>
                 </div>

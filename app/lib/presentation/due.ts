@@ -1,4 +1,5 @@
 import type { CardPlaidView, CreditConfirmation } from "../core/card-plaid.ts";
+import { creditAmount } from "../core/credits.ts";
 import { bonusLabel, holdingName, shortName, type Account, type Portfolio } from "../core/model.ts";
 import type { DueItem } from "../core/stats.ts";
 import { bonusProgressText, feePostingText } from "./card-plaid.ts";
@@ -13,7 +14,7 @@ export function dueText(portfolio: Portfolio, item: DueItem, today: Date, plaid?
   const linked = item.kind === "credit" ? undefined : plaid?.byAccount.get(item.account.id);
   switch (item.kind) {
     case "credit":
-      return { label: "Credit", text: `${item.credit.name} ${money(item.credit.amountCents)} on ${shortName(portfolio.product(item.credit.productId))}: ${item.holdings.length} card${item.holdings.length === 1 ? "" : "s"} left`, when: `${item.period.label} ends ${inDays(item.daysLeft)}` };
+      return { label: "Credit", text: `${item.credit.name} ${money(creditAmount(item.credit, item.period.start))} on ${shortName(portfolio.product(item.credit.productId))}: ${item.holdings.length} card${item.holdings.length === 1 ? "" : "s"} left`, when: `${item.period.label} ends ${inDays(item.daysLeft)}` };
     case "review":
       return { label: "Review", text: `${item.rule.name}: ${who(item.account)}`, when: linked?.fee ? feePostingText(linked.fee, today) : "" };
     case "bonus": {
@@ -44,6 +45,6 @@ export function checkText(portfolio: Portfolio, confirmation: CreditConfirmation
   const name = `${creditNoun(credit.name)} on ${holdingName(portfolio, holding)}`;
   return {
     label: "Check", name, text: `${name} hasn't posted`,
-    when: markedOn ? `marked used ${recentDate(markedOn, today)}` : `${period.label} ends ${shortDate(period.end)}`,
+    when: markedOn ? `marked used ${recentDate(markedOn, today)}` : `${period.label} ${period.end < today ? "ended" : "ends"} ${shortDate(period.end)}`,
   };
 }

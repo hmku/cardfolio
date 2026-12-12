@@ -254,6 +254,8 @@ button:disabled { opacity: .55; cursor: default; }
 .credit-list h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 .credit-edit { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1.25fr) 62px; gap: 6px; align-items: center; }
 .credit-edit .credit-name { grid-column: 1 / -1; }
+.credit-extra { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.credit-extra.with-month { grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) 96px; }
 .credit-edit input, .credit-edit select { border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; background: var(--surface); color: var(--ink); min-width: 0; width: 100%; }
 .credit-edit label.check { font-size: 13px; gap: 5px; }
 .credit-edit .btn { width: 100%; }
@@ -269,6 +271,8 @@ button:disabled { opacity: .55; cursor: default; }
   .fields { grid-template-columns: 1fr; }
   .credit-edit { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
   .credit-edit .check { justify-self: start; }
+  .credit-extra.with-month { grid-template-columns: minmax(0, 1fr) 96px; }
+  .credit-extra.with-month > input { grid-column: 1 / -1; }
   .credit-edit .btn { justify-self: end; width: auto; min-width: 62px; }
 }
 

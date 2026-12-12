@@ -147,7 +147,7 @@ export function CardGroups(props: GroupProps) {
   );
 }
 
-function CreditHeader({ credit, period, daysLeft, due }: { credit: Credit } & Pick<ReturnType<typeof creditColumn>, "period" | "daysLeft" | "due">) {
+function CreditHeader({ credit, period, daysLeft, due, amountCents }: { credit: Credit } & Pick<ReturnType<typeof creditColumn>, "period" | "daysLeft" | "due" | "amountCents">) {
   const cardYear = credit.cadence === "card_year";
   const auto = credit.mode === "auto";
   const meta = auto ? "Always used" : cardYear ? "per card year" : `${period.label} · ${daysLeft <= DUE_WINDOW_DAYS ? `ends ${inDays(daysLeft)}` : `ends ${shortDate(period.end)}`}`;
@@ -155,7 +155,7 @@ function CreditHeader({ credit, period, daysLeft, due }: { credit: Credit } & Pi
   return (
     <th className={`credit ${auto ? "auto-col" : credit.remind ? "" : "muted"} ${due ? "due-col" : ""}`} title={title}>
       <span className="cname">{credit.name}</span>
-      <span className="cmeta num">{money(credit.amountCents)}</span>
+      <span className="cmeta num">{money(amountCents)}</span>
       <span className="cmeta">{meta}</span>
     </th>
   );

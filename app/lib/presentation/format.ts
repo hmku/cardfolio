@@ -13,6 +13,11 @@ const toDate = (value: DateLike) => (typeof value === "string" ? parseDate(value
 export const shortDate = (value: DateLike) => { const date = toDate(value); return date ? shortFormat.format(date) : "—"; };
 export const monthYear = (value: DateLike) => { const date = toDate(value); return date ? monthYearFormat.format(date) : "—"; };
 export const fullDate = (value: DateLike) => { const date = toDate(value); return date ? fullFormat.format(date) : "—"; };
+/** "Oct 3" in the current year, "Dec 23, 2025" otherwise (so last year's date doesn't read as an upcoming one). */
+export const recentDate = (value: DateLike, today: Date = new Date()) => {
+  const date = toDate(value);
+  return !date ? "—" : date.getFullYear() === today.getFullYear() ? shortFormat.format(date) : fullFormat.format(date);
+};
 
 const monthFormats = { short: new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" }), long: new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }) };
 /** The month's name for a YYYY-MM month: "Nov" (short) or "November" (long). */

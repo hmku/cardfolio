@@ -40,7 +40,7 @@ export function cardStatus(portfolio: Portfolio, account: Account, holding: Hold
     const timing = fee && last && fee.daysLeft > 180
       ? `renewed ${shortDate(last)}` : fee ? `renews ${inDays(fee.daysLeft)}` : "";
     tags.push({ key: "rule", tone: "alert", title: rule.name,
-      text: rule.actionCode === "CLOSE" && fee ? `Keep or close? ${plaid?.fee ? feePostingText(plaid.fee) : `${money(fee.feeCents)} fee, ${timing}`}` : rule.name });
+      text: rule.actionCode === "CLOSE" && fee ? `Keep or close? ${plaid?.fee ? feePostingText(plaid.fee, today) : `${money(fee.feeCents)} fee, ${timing}`}` : rule.name });
   } else if (fee && approvedDays(account, today) >= YEAR_DAYS) {
     // Kept past its first fee and outside a review window: a light "think about it" nudge.
     tones.push("kept");

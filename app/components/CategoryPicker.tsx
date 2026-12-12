@@ -4,8 +4,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { CategoryKind } from "../lib/core/finance";
 import type { Category } from "../lib/finance-data";
 
+/** A category kind in a heading ("Transfers (never in cash flow)") and as a choice ("Transfer"). */
 export const KIND_LABELS: Record<CategoryKind, string> = { income: "Income", expense: "Spending", transfer: "Transfers (never in cash flow)" };
-const KIND_ORDER: CategoryKind[] = ["expense", "income", "transfer"];
+export const KIND_CHOICES: Record<CategoryKind, string> = { expense: "Spending", income: "Income", transfer: "Transfer" };
+/** The order kinds are listed in: spending, income, transfers. */
+export const KIND_ORDER: CategoryKind[] = ["expense", "income", "transfer"];
 
 /** "🛒 Groceries", or "Uncategorized". */
 export function categoryLabel(category: Category | null | undefined) {

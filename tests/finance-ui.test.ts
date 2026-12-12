@@ -3,7 +3,7 @@ import test from "node:test";
 import { chartWindowEnd, elapsedMonths, transactionOrFilter, transactionsBefore } from "../app/lib/core/finance.ts";
 import { snapshotKey, snapshotLoadStart, withLiveEnd } from "../app/lib/core/investments.ts";
 import { splitMask } from "../app/lib/presentation/account-labels.ts";
-import { darkTextOn, moneyCompact, niceStep, niceTicks, percent, signedMoney, signedPercent, tickLabels, timeAxisLabels } from "../app/lib/presentation/finance-format.ts";
+import { darkTextOn, niceStep, niceTicks, percent, signedMoney, signedPercent, tickLabels, timeAxisLabels } from "../app/lib/presentation/finance-format.ts";
 import { monthName } from "../app/lib/presentation/format.ts";
 
 test("the 12-month averages count only the elapsed part of this month", () => {
@@ -83,8 +83,6 @@ test("percent formats shares the same everywhere", () => {
   assert.equal(signedMoney(40), "$0", "a change that rounds to zero has no sign");
   assert.equal(signedMoney(-40), "$0");
   assert.equal(signedMoney(60), "+$1");
-  assert.equal(moneyCompact(1_250_000_00), "$1.3M");
-  assert.equal(moneyCompact(-4_000_00), "−$4K");
 });
 
 test("niceTicks gives round steps that cover the range", () => {

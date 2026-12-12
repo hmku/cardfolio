@@ -39,7 +39,7 @@ export function CashFlowPage({ context, onOpenSettings, onShowTransactions }: Fi
 type Tone = "good" | "bad" | "flat";
 type Change = { text: string; tone: Tone; vs: string } | null;
 
-/** "▲ 12%" style change; `upIsGood` decides the tone. Under half a unit counts as no change. */
+/** "▲ 12%" style change; `upIsGood` decides the tone, and `flat` (too small to matter) reads "No change". */
 function change(diff: number, upIsGood: boolean, text: string, vs: string, flat: boolean): Change {
   if (flat) return { text: "No change", tone: "flat", vs };
   const up = diff > 0;

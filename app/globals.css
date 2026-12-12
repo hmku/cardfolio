@@ -620,6 +620,23 @@ button.cf-flow-label:hover, button.cf-flow-label:focus-visible { background: var
   .suggestion .inline-actions { margin-left: auto; }
 }
 .cell.suggested { box-shadow: 0 0 0 2px var(--used-bg); border-color: var(--used); border-style: dashed; }
+/* Bank check of a credit marked used: a corner mark inside the cell, so the grid never shifts.
+   Confirmed is a small calm dot, waiting a faint ring, missing a larger amber dot. */
+.cell { position: relative; }
+.bank-mark { position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; pointer-events: none; }
+.bank-mark.confirmed { background: var(--used); opacity: .8; }
+.bank-mark.waiting { border: 1px solid var(--faint); opacity: .7; }
+.bank-mark.missing { top: -4px; right: -4px; width: 9px; height: 9px; background: var(--due); box-shadow: 0 0 0 2px var(--surface); }
+.legend .bank-mark { top: 1px; right: 1px; width: 4px; height: 4px; }
+.legend .bank-mark.missing { top: -3px; right: -3px; width: 7px; height: 7px; }
+.bank-check.missing { color: var(--due); }
+.due-item.with-action { padding: 0 6px 0 0; }
+.due-open { display: flex; gap: 10px; align-items: center; flex: 1; min-width: 0; padding: 8px 10px; border: 0; background: transparent; text-align: left; }
+.due-open .when { margin-left: auto; color: var(--due); font-size: 13px; white-space: nowrap; }
+@media (max-width: 600px) {
+  .due-open { flex-wrap: wrap; gap: 2px 10px; }
+  .due-item.with-action .when { margin-left: 74px; flex-basis: 100%; }
+}
 .balance-cell { white-space: nowrap; }
 .bonus-cell .tag { white-space: nowrap; }
 .balance-cell .sub.alert { color: var(--alert); font-weight: 600; }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cashFlowPeriodRanges, manualNetWorthCents, netWorthCents, planTransactionWrites, ruleForMerchant, transactionsForRule, type PlaidTransaction, type RuleLike, type StoredRuleTarget } from "../app/lib/core/finance.ts";
-import { containsPattern, deleteCategory, loadCardPlaidData } from "../app/lib/finance-data.ts";
+import { applyRuleToExisting, containsPattern, countTransactions, deleteCategory, loadAllTransactions, loadCardPlaidData, transactionPatchValues, unlinkTransfer } from "../app/lib/finance-data.ts";
 
 const categories = [
   { id: 3, kind: "expense" as const, plaidCategories: ["FOOD_AND_DRINK"] },
@@ -110,4 +110,52 @@ test("card data still loads when the bank logins can't be read, and reads them o
   const data = await loadCardPlaidData({ db, householdId: "h" }, { today: "2026-12-12" });
   assert.deepEqual(data.cards.map((card) => [card.accountId, card.currentCents, card.historyComplete]), [[42, 1000, null]]);
   assert.equal(requests.filter((request) => request.table === "plaid_item_status").length, 1);
+});
+
+test("choosing a category marks the transaction reviewed, for one or many", () => {
+  assert.deepEqual(transactionPatchValues({ categoryId: 4 }), { category_id: 4, category_source: "manual", reviewed: true });
+  assert.deepEqual(transactionPatchValues({ categoryId: null }), { category_id: null, category_source: "manual", reviewed: true }, "Uncategorized is a choice too");
+  assert.deepEqual(transactionPatchValues({ categoryId: 4, reviewed: false }), { category_id: 4, category_source: "manual", reviewed: false }, "an explicit flag wins");
+  assert.deepEqual(transactionPatchValues({ notes: " hi ", excluded: true }), { notes: "hi", excluded: true }, "other edits leave it");
+});
+
+test("applying a rule to past transactions runs in the database", async () => {
+  const calls: unknown[] = [];
+  const db = { rpc: async (name: string, args: unknown) => { calls.push([name, args]); return { data: 7, error: null }; } };
+  assert.equal(await applyRuleToExisting({ db: db as unknown as SupabaseClient, householdId: "h" }, { id: 12 }), 7);
+  assert.deepEqual(calls, [["cardfolio_apply_rule", { p_rule: 12 }]]);
+  const failing = { rpc: async () => ({ data: null, error: { message: "permission denied" } }) };
+  await assert.rejects(applyRuleToExisting({ db: failing as unknown as SupabaseClient, householdId: "h" }, { id: 12 }), /Couldn't apply the rule: permission denied/);
+});
+
+test("the review count uses the list's filters without paging", async () => {
+  const { db, requests } = fakeDb(() => ({ data: null, error: null, count: 12 }) as never);
+  const count = await countTransactions({ db, householdId: "h" }, { search: "uber", includeExcluded: false, unreviewedOnly: true, before: { date: "2026-11-01", id: 5 } });
+  assert.equal(count, 12);
+  const calls = requests[0].calls;
+  assert.equal(calls[0], 'select("id",{"count":"exact","head":true})');
+  assert.ok(calls.includes('ilike("search_text","%uber%")'));
+  assert.ok(calls.includes('eq("excluded",false)'));
+  assert.ok(calls.includes('eq("reviewed",false)'));
+  assert.ok(!calls.some((call) => call.startsWith("or(")), "no keyset cursor");
+});
+
+test("the CSV export pages through every matching transaction", async () => {
+  const row = (id: number, date: string) => ({ id, plaid_account_id: 1, plaid_transaction_id: `t${id}`, date, amount_cents: -100, name: "X", excluded: false, reviewed: false, transfer_transaction_id: null });
+  const pages = [
+    Array.from({ length: 1001 }, (_, index) => row(5000 - index, "2026-11-02")),
+    [row(10, "2026-10-01")],
+  ];
+  const { db, requests } = fakeDb(() => ({ data: pages.shift() ?? [], error: null }));
+  const all = await loadAllTransactions({ db, householdId: "h" }, { includeExcluded: false });
+  assert.equal(all.length, 1001);
+  assert.equal(requests.length, 2);
+  assert.ok(requests[1].calls.includes('or("date.lt.2026-11-02,and(date.eq.2026-11-02,id.lt.4001)")'), "the next page starts after the last row");
+});
+
+test("unlinking a transfer clears both sides in one update and keeps them unlinked", async () => {
+  const { db, requests } = fakeDb(() => ({ data: null, error: null }));
+  await unlinkTransfer({ db, householdId: "h" }, { id: 3, transferId: 4 });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].calls, ['update({"transfer_transaction_id":null,"transfer_dismissed":true})', 'eq("household_id","h")', 'in("id",[3,4])']);
 });

@@ -119,13 +119,25 @@ export function periodChange(series: SeriesPoint[]): PeriodChange | null {
   return { startDate: start.date, startCents: start.valueCents, endCents, changeCents, percent: start.valueCents === 0 ? null : changeCents / Math.abs(start.valueCents) };
 }
 
-/** Accounts' daily contributions summed per day, carrying each account's last known balance forward. */
-export function balanceSeries(snapshots: { date: string; plaidAccountId: number | null; manualAccountId: number | null; balanceCents: number }[], include?: (snapshot: { plaidAccountId: number | null; manualAccountId: number | null }) => boolean): SeriesPoint[] {
+/**
+ * Accounts' daily contributions summed per day, carrying each account's last known balance forward.
+ * `lastDays` (snapshotKey → YYYY-MM-DD) ends an account's history: it counts through that day and
+ * drops out from the next snapshot day on (an archived manual account, through the day it was archived).
+ */
+export function balanceSeries(snapshots: { date: string; plaidAccountId: number | null; manualAccountId: number | null; balanceCents: number }[], include?: (snapshot: { plaidAccountId: number | null; manualAccountId: number | null }) => boolean, lastDays?: ReadonlyMap<string, string>): SeriesPoint[] {
   const sorted = snapshots.filter((snapshot) => !include || include(snapshot)).sort((left, right) => left.date.localeCompare(right.date));
   const latest = new Map<string, number>();
   const series: SeriesPoint[] = [];
   for (const snapshot of sorted) {
-    latest.set(snapshotKey(snapshot), snapshot.balanceCents);
+    if (lastDays?.size) {
+      for (const key of [...latest.keys()]) {
+        const last = lastDays.get(key);
+        if (last !== undefined && last < snapshot.date) latest.delete(key);
+      }
+    }
+    const key = snapshotKey(snapshot);
+    const last = lastDays?.get(key);
+    if (last === undefined || snapshot.date <= last) latest.set(key, snapshot.balanceCents);
     let total = 0;
     for (const value of latest.values()) total += value;
     if (series.length && series[series.length - 1].date === snapshot.date) series[series.length - 1].valueCents = total;

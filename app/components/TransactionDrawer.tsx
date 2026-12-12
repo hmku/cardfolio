@@ -1,10 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ruleForMerchant } from "../lib/core/finance";
 import type { Portfolio } from "../lib/core/model";
 import {
-  applyRuleToExisting, saveCategoryRule, updateTransaction,
+  applyRuleToExisting, loadTransaction, saveCategoryRule, unlinkTransfer, updateTransaction,
   type BankAccount, type Category, type CategoryRule, type FinanceContext, type Transaction, type TransactionPatch,
 } from "../lib/finance-data";
 import { transactionAmount } from "../lib/presentation/finance-format";
@@ -21,8 +21,12 @@ type Props = {
   categories: Category[];
   rules: CategoryRule[];
   account: BankAccount | undefined;
+  /** Any bank account by id (for the other side of a transfer). */
+  accountOf: (id: number) => BankAccount | undefined;
   notify: (text: string, error?: boolean) => void;
   onUpdated: (transaction: Transaction) => void;
+  /** Opens another transaction in the drawer (the other side of a transfer). */
+  onOpenTransaction: (transaction: Transaction) => void;
   /** A rule was added or changed; `transactionsChanged` when it was applied to past transactions. */
   onRulesChanged: (transactionsChanged: boolean) => void;
   onClose: () => void;
@@ -32,7 +36,7 @@ const SOURCE_LABELS = { manual: "set by hand", rule: "from a rule", plaid: "from
 const plaidCode = (code: string | null) => (code ? code.toLowerCase().replace(/_/g, " ") : "");
 
 /** One transaction: category, notes, exclude and reviewed, plus "Always categorize … as …". */
-export function TransactionDrawer({ context, portfolio, transaction, categories, rules, account, notify, onUpdated, onRulesChanged, onClose }: Props) {
+export function TransactionDrawer({ context, portfolio, transaction, categories, rules, account, accountOf, notify, onUpdated, onOpenTransaction, onRulesChanged, onClose }: Props) {
   const [notes, setNotes] = useState(transaction.notes || "");
   // Saves run one after another, so a slower earlier save can't overwrite a later one. Only the
   // checkbox and category saves disable the checkboxes; a notes save (on blur) doesn't block them.
@@ -106,6 +110,35 @@ export function TransactionDrawer({ context, portfolio, transaction, categories,
     }
   });
 
+  // The other side of a linked transfer, as loaded for that id.
+  const [partner, setPartner] = useState<{ id: number; row: Transaction | null } | null>(null);
+  const transferId = transaction.transferId;
+  useEffect(() => {
+    if (transferId === null) return;
+    let current = true;
+    loadTransaction(context, transferId)
+      .then((row) => { if (current) setPartner({ id: transferId, row }); })
+      .catch(() => { if (current) setPartner({ id: transferId, row: null }); });
+    return () => { current = false; };
+  }, [context, transferId]);
+  // undefined while loading, null when it's gone.
+  const linked = partner && partner.id === transferId ? partner.row : undefined;
+  const [unlinking, setUnlinking] = useState(false);
+
+  async function unlink() {
+    setUnlinking(true);
+    try {
+      await unlinkTransfer(context, transaction);
+      onUpdated({ ...transaction, transferId: null });
+      if (linked) onUpdated({ ...linked, transferId: null });
+      notify("Unlinked: both count in cash flow again by their category");
+    } catch (reason) {
+      notify(errorText(reason, "Couldn't unlink the transfer."), true);
+    } finally {
+      setUnlinking(false);
+    }
+  }
+
   const ruleCategory = existingRule ? categories.find((item) => item.id === existingRule.categoryId) : undefined;
 
   return (
@@ -132,6 +165,22 @@ export function TransactionDrawer({ context, portfolio, transaction, categories,
           {transaction.plaidCategoryDetailed ? ` · Plaid: ${plaidCode(transaction.plaidCategoryDetailed)}` : ""}
         </p>
       </section>
+
+      {transferId !== null && (
+        <section className="fieldset">
+          <h3>Transfer</h3>
+          <p>
+            Linked to{" "}
+            {linked ? (
+              <button type="button" className="btn link" onClick={() => onOpenTransaction(linked)}>
+                {linked.merchantName || linked.name} · {bankAccountLabel(accountOf(linked.plaidAccountId), portfolio) || "another account"} · {fullDate(linked.date)} · {transactionAmount(linked.amountCents)}
+              </button>
+            ) : linked === null ? "a transaction that's no longer there" : "…"}
+          </p>
+          <p className="hint">Money moving between your own accounts (like a card payment) isn&apos;t counted in cash flow.</p>
+          <div className="inline-actions"><button type="button" className="btn small" disabled={unlinking} onClick={() => void unlink()}>Unlink</button></div>
+        </section>
+      )}
 
       <section className="fieldset">
         <h3>Always categorize</h3>

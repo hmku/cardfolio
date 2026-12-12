@@ -59,3 +59,51 @@ export function groupByDate<T extends { date: string }>(items: T[]) {
   }
   return groups;
 }
+
+// ---------- CSV export ----------
+
+type CsvTransaction = { date: string; merchantName: string | null; name: string; categoryId: number | null; plaidAccountId: number; amountCents: number; notes: string | null; excluded: boolean };
+
+/**
+ * One CSV field: quoted when it holds a comma, quote or line break. Text that a spreadsheet
+ * would run as a formula (starting with =, +, -, @ or a tab/return) gets a leading apostrophe;
+ * pass `number` for the amount, which is always plain.
+ */
+export function csvField(value: string, { number = false } = {}) {
+  const text = !number && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** Cents as a plain signed dollar amount for spreadsheets: -12.34 for money out, 1200.00 for money in. */
+export function csvAmount(cents: number) {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+}
+
+/**
+ * The filtered transactions list as CSV (header row first, CRLF line ends, as spreadsheets
+ * expect): date, merchant, bank description, category, account (short name), amount (signed,
+ * money in positive), notes and whether it's excluded from cash flow.
+ */
+export function transactionsCsv(transactions: readonly CsvTransaction[], labels: { category: (id: number | null) => string; account: (id: number) => string }) {
+  const rows = [["Date", "Merchant", "Description", "Category", "Account", "Amount", "Notes", "Excluded"].join(",")];
+  for (const transaction of transactions) {
+    rows.push([
+      csvField(transaction.date),
+      csvField(transaction.merchantName || transaction.name),
+      csvField(transaction.name),
+      csvField(labels.category(transaction.categoryId)),
+      csvField(labels.account(transaction.plaidAccountId)),
+      csvField(csvAmount(transaction.amountCents), { number: true }),
+      csvField(transaction.notes || ""),
+      transaction.excluded ? "yes" : "no",
+    ].join(","));
+  }
+  return `${rows.join("\r\n")}\r\n`;
+}
+
+/** The export's file name for a date (YYYY-MM-DD): "cardfolio-transactions-2026-12-12.csv". */
+export function transactionsCsvName(today: string) {
+  return `cardfolio-transactions-${today}.csv`;
+}

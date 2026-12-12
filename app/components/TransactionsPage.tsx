@@ -4,20 +4,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isoDate, parseDate } from "../lib/core/dates";
 import type { DatePreset } from "../lib/core/finance";
 import {
-  loadBankAccounts, loadCategories, loadCategoryRules, loadTransactions, updateTransactions,
+  countTransactions, loadAllTransactions, loadBankAccounts, loadCategories, loadCategoryRules, loadTransactions, updateTransactions,
   type Transaction, type TransactionPatch,
 } from "../lib/finance-data";
 import { bankAccountLabel } from "../lib/presentation/account-labels";
 import { transactionAmount } from "../lib/presentation/finance-format";
 import {
-  activeFilterCount, DATE_PRESETS, DEFAULT_TRANSACTION_FILTERS, filtersToQuery, groupByDate, type TransactionFilters,
+  activeFilterCount, DATE_PRESETS, DEFAULT_TRANSACTION_FILTERS, filtersToQuery, groupByDate, transactionsCsv, transactionsCsvName, type TransactionFilters,
 } from "../lib/presentation/transaction-view";
 import { CategoryPicker, categoryLabel } from "./CategoryPicker";
 import { CategorySettings } from "./CategorySettings";
 import { FinanceEmpty, FinanceLoading, FinanceSection, useFinanceLoad, type FinancePageProps } from "./FinanceShared";
 import { TransactionDrawer } from "./TransactionDrawer";
 import { MerchantIcon } from "./MerchantIcon";
-import { Tag } from "./ui";
+import { downloadCsv, Tag } from "./ui";
 import { errorText } from "../lib/api";
 
 const PAGE_SIZE = 100;
@@ -52,6 +52,12 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
   const [openTransaction, setOpenTransaction] = useState<Transaction | null>(null);
   const [managing, setManaging] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  // Unreviewed transactions matching the other filters (search, dates, accounts…; excluded ones only
+  // with "Show excluded"), recounted after edits. Null until counted or when counting failed.
+  const [reviewCount, setReviewCount] = useState<number | null>(null);
+  const [countVersion, setCountVersion] = useState(0);
+  const recount = () => setCountVersion((version) => version + 1);
   const request = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
   const query = useMemo(() => filtersToQuery(filters, today), [filters, today]);
@@ -102,6 +108,14 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
     void fetchPage(null);
   }, [fetchPage]);
 
+  useEffect(() => {
+    let current = true;
+    countTransactions(context, { ...query, unreviewedOnly: true })
+      .then((count) => { if (current) setReviewCount(count); })
+      .catch(() => { if (current) setReviewCount(null); });
+    return () => { current = false; };
+  }, [context, query, countVersion]);
+
   // Infinite scroll: load the next page when the end of the list comes into view. Not after a failed
   // load (a new observer fires at once while the end is visible, so it would retry in a loop): then
   // "Load more" or Retry tries again.
@@ -116,7 +130,7 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
     return () => observer.disconnect();
   }, [loadMore, autoLoad]);
   // Reloads the list after rules changed transactions, keeping as many rows as are loaded now.
-  const refresh = () => void fetchPage(null, list.items.length);
+  const refresh = () => { recount(); void fetchPage(null, list.items.length); };
 
   const categoryById = useMemo(() => new Map((setup?.categories || []).map((category) => [category.id, category])), [setup]);
   const accountById = useMemo(() => new Map((setup?.accounts || []).map((account) => [account.id, account])), [setup]);
@@ -128,7 +142,27 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
   const replaceItem = (transaction: Transaction) => {
     setList((current) => ({ ...current, items: current.items.map((item) => (item.id === transaction.id ? transaction : item)) }));
     setOpenTransaction((current) => (current?.id === transaction.id ? transaction : current));
+    recount();
   };
+
+  /** Downloads every transaction matching the filters (not only the pages loaded) as CSV. */
+  async function exportCsv() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const all = await loadAllTransactions(context, query);
+      const csv = transactionsCsv(all, {
+        category: (id) => (id === null ? "" : categoryById.get(id)?.name ?? ""),
+        account: (id) => bankAccountLabel(accountById.get(id), portfolio),
+      });
+      downloadCsv(transactionsCsvName(today), csv);
+      notify(`Exported ${all.length} transaction${all.length === 1 ? "" : "s"}`);
+    } catch (reason) {
+      notify(errorText(reason, "Couldn't export the transactions."), true);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function bulk(patch: TransactionPatch, done: string) {
     const ids = [...selected];
@@ -141,12 +175,14 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
         ...current,
         items: current.items.map((item) => (chosen.has(item.id) ? {
           ...item,
-          ...(patch.categoryId !== undefined && { categoryId: patch.categoryId, categorySource: "manual" as const }),
+          // Choosing a category also marks it reviewed (transactionPatchValues).
+          ...(patch.categoryId !== undefined && { categoryId: patch.categoryId, categorySource: "manual" as const, reviewed: true }),
           ...(patch.excluded !== undefined && { excluded: patch.excluded }),
           ...(patch.reviewed !== undefined && { reviewed: patch.reviewed }),
         } : item)),
       }));
       setSelected(new Set());
+      recount();
       notify(`${done} ${ids.length} transaction${ids.length === 1 ? "" : "s"}`);
     } catch (reason) {
       notify(errorText(reason, "Couldn't save the transactions."), true);
@@ -172,7 +208,10 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
       title="Transactions"
       error={setupError || list.error}
       onRetry={() => { void reloadSetup(); if (list.error && list.hasMore && lastItem) loadMore(); else refresh(); }}
-      actions={<button type="button" className="btn small" disabled={!setup} onClick={() => setManaging(true)}>Manage categories</button>}
+      actions={<>
+        <button type="button" className="btn small" disabled={!setup || exporting || !list.items.length} onClick={() => void exportCsv()}>{exporting ? "Exporting…" : "Export CSV"}</button>
+        <button type="button" className="btn small" disabled={!setup} onClick={() => setManaging(true)}>Manage categories</button>
+      </>}
     >
       <div className="txn-toolbar">
         <input className="search txn-search" type="search" aria-label="Search transactions" placeholder="Search merchant, description or notes" value={searchText} onChange={(event) => setSearchText(event.target.value)} />
@@ -180,6 +219,11 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
           {DATE_PRESETS.map((preset) => <option key={preset.value} value={preset.value}>{preset.label}</option>)}
         </select>
         <button type="button" className="btn" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>Filters{panelCount > 0 ? ` (${panelCount})` : ""}</button>
+        {(Boolean(reviewCount) || filters.unreviewedOnly) && (
+          <button type="button" className="btn review-count" aria-pressed={filters.unreviewedOnly} title="Unreviewed transactions matching these filters" onClick={() => setFilters({ unreviewedOnly: !filters.unreviewedOnly })}>
+            {reviewCount ?? "…"} to review
+          </button>
+        )}
         {filtered && <button type="button" className="btn link" onClick={() => { setSearchText(""); onTransactionFilters(DEFAULT_TRANSACTION_FILTERS); }}>Clear</button>}
       </div>
 
@@ -228,7 +272,7 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
       {selected.size > 0 && setup && (
         <div className="bulk-bar" role="region" aria-label="Edit selected transactions">
           <strong>{selected.size} selected</strong>
-          <CategoryPicker categories={setup.categories} value={null} placeholder="Set category…" label="Set category for selected" disabled={bulkBusy} onChange={(id) => { if (id !== null) void bulk({ categoryId: id }, "Recategorized"); }} />
+          <CategoryPicker categories={setup.categories} value={undefined} allowNone placeholder="Set category…" label="Set category for selected" disabled={bulkBusy} onChange={(id) => void bulk({ categoryId: id }, id === null ? "Cleared the category of" : "Recategorized")} />
           <button type="button" className="btn small" disabled={bulkBusy} onClick={() => void bulk({ excluded: true }, "Excluded")}>Exclude</button>
           <button type="button" className="btn small" disabled={bulkBusy} onClick={() => void bulk({ excluded: false }, "Included")}>Include</button>
           <button type="button" className="btn small" disabled={bulkBusy} onClick={() => void bulk({ reviewed: true }, "Marked reviewed")}>Mark reviewed</button>
@@ -268,6 +312,7 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
                           <span className={`num amount${transaction.amountCents > 0 ? " in" : ""}`}>{transactionAmount(transaction.amountCents)}</span>
                           {transaction.pending && <Tag tone="due">Pending</Tag>}
                           {transaction.excluded && <span className="txn-flag">Excluded</span>}
+                          {transaction.transferId !== null && <span className="txn-flag" title="Linked to the other side of a transfer between your accounts; not counted in cash flow">Transfer</span>}
                         </span>
                       </button>
                     </li>
@@ -291,8 +336,10 @@ export function TransactionsPage({ context, portfolio, notify, onOpenSettings, t
           categories={setup.categories}
           rules={setup.rules}
           account={accountById.get(openTransaction.plaidAccountId)}
+          accountOf={(id) => accountById.get(id)}
           notify={notify}
           onUpdated={replaceItem}
+          onOpenTransaction={setOpenTransaction}
           onRulesChanged={(changed) => { void reloadSetup(); if (changed) refresh(); }}
           onClose={() => setOpenTransaction(null)}
         />

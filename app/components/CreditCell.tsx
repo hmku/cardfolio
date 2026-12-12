@@ -6,7 +6,7 @@ import type { CreditState } from "../lib/core/credits";
 import type { Credit, Holding } from "../lib/core/model";
 import { useDialogFocus } from "./useDialogFocus";
 import { CheckIcon } from "./ui";
-import { money, shortDate, fullDate } from "../lib/presentation/format";
+import { money, recentDate, shortDate, fullDate } from "../lib/presentation/format";
 
 export type CellTarget = { credit: Credit; holding: Holding };
 
@@ -33,17 +33,17 @@ export function confirmationNote(confirmation: CreditConfirmation) {
   const { status, postedCents, recordedCents, markedOn } = confirmation;
   if (status === "confirmed") {
     const date = latestPosting(confirmation);
-    return `your bank posted the credit (${money(postedCents)}${date ? ` on ${shortDate(date)}` : ""})${postedCents !== recordedCents ? ` (you recorded ${money(recordedCents)})` : ""}`;
+    return `your bank posted the credit (${money(postedCents)}${date ? ` on ${recentDate(date)}` : ""})${postedCents !== recordedCents ? ` (you recorded ${money(recordedCents)})` : ""}`;
   }
-  if (status === "waiting") return `waiting for the statement credit${markedOn ? ` (marked ${shortDate(markedOn)})` : ""}`;
-  return `no matching statement credit on your bank feed ${markedOn ? `since ${shortDate(markedOn)}` : `this ${confirmation.period.label}`}`;
+  if (status === "waiting") return `waiting for the statement credit${markedOn ? ` (marked ${recentDate(markedOn)})` : ""}`;
+  return `no matching statement credit on your bank feed ${markedOn ? `since ${recentDate(markedOn)}` : `this ${confirmation.period.label}`}`;
 }
 
 /** A shorter form for lists: "bank posted $150 Dec 7", "waiting for the bank", "not posted by the bank". */
 export function confirmationShort(confirmation: CreditConfirmation) {
   if (confirmation.status === "confirmed") {
     const date = latestPosting(confirmation);
-    return `bank posted ${money(confirmation.postedCents)}${date ? ` ${shortDate(date)}` : ""}`;
+    return `bank posted ${money(confirmation.postedCents)}${date ? ` ${recentDate(date)}` : ""}`;
   }
   return confirmation.status === "waiting" ? "waiting for the bank" : "not posted by the bank";
 }

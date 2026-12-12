@@ -221,7 +221,8 @@ matches. Mondays send a summary of everything due. On iPhone, add the site to th
 screen and turn reminders on from there (iOS only allows notifications for home-screen apps).
 
 Needs `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` and `CRON_SECRET`
-(see `.env.example`). The time zone defaults to America/New_York (`REMINDER_TIME_ZONE`).
+(see `.env.example`). The time zone defaults to America/New_York (`REMINDER_TIME_ZONE`); it also
+sets "today" for the Google Sheet export and the daily balance snapshots.
 
 ## Signing in
 

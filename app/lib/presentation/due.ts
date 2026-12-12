@@ -2,7 +2,7 @@ import type { CardPlaidView, CreditConfirmation } from "../core/card-plaid.ts";
 import { bonusLabel, holdingName, shortName, type Account, type Portfolio } from "../core/model.ts";
 import type { DueItem } from "../core/stats.ts";
 import { bonusProgressText, feePostingText } from "./card-plaid.ts";
-import { inDays, money, shortDate } from "./format.ts";
+import { inDays, money, recentDate, shortDate } from "./format.ts";
 
 /** How a to-do item reads: a label, the text, and when it's due. `plaid` adds bank details when linked. */
 export function dueText(portfolio: Portfolio, item: DueItem, today: Date, plaid?: CardPlaidView | null) {
@@ -39,11 +39,11 @@ const creditNoun = (name: string) => (/\bcredits?$/i.test(name.trim()) ? name : 
  * How a To do check reads: a credit marked used by hand whose statement credit never showed
  * up on the linked card. `name` is the credit and card ("Dell credit on biz plat HK7").
  */
-export function checkText(portfolio: Portfolio, confirmation: CreditConfirmation) {
+export function checkText(portfolio: Portfolio, confirmation: CreditConfirmation, today: Date = new Date()) {
   const { credit, holding, markedOn, period } = confirmation;
   const name = `${creditNoun(credit.name)} on ${holdingName(portfolio, holding)}`;
   return {
     label: "Check", name, text: `${name} hasn't posted`,
-    when: markedOn ? `marked used ${shortDate(markedOn)}` : `${period.label} ends ${shortDate(period.end)}`,
+    when: markedOn ? `marked used ${recentDate(markedOn, today)}` : `${period.label} ends ${shortDate(period.end)}`,
   };
 }

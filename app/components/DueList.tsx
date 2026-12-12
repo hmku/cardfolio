@@ -32,7 +32,7 @@ export function DueList({ portfolio, today, items, onOpenAccount, onOpenCredits,
         {(showAllTodos ? rows : rows.slice(0, TODO_PREVIEW)).map((row, index) => {
           if (row.kind === "check") {
             const { confirmation } = row;
-            const text = checkText(portfolio, confirmation);
+            const text = checkText(portfolio, confirmation, today);
             return (
               <div key={confirmation.key} className="due-item with-action">
                 <button type="button" className="due-open" onClick={() => onOpenAccount(confirmation.holding.accountId)}

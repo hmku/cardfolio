@@ -249,10 +249,10 @@ test("bank checks read every Plaid card on the account and follow a credit past 
 test("To do checks name the credit once, with the short card name", () => {
   const portfolio = fixture([{ id: 1, creditId: byName("Hilton").id, holdingId: 12, periodKey: "2026-Q4", amountCents: 5000, usedOn: "2026-10-05", recordedBy: "Harrison", source: "manual" }]);
   const hilton = creditConfirmations(portfolio, { cards: [card(11, 2)], transactions: [] }, today).get(`${byName("Hilton").id}:12`)!;
-  assert.deepEqual(checkText(portfolio, hilton), { label: "Check", name: "Hilton credit on biz plat HK7", text: "Hilton credit on biz plat HK7 hasn't posted", when: "marked used Oct 5" });
+  assert.deepEqual(checkText(portfolio, hilton, today), { label: "Check", name: "Hilton credit on biz plat HK7", text: "Hilton credit on biz plat HK7 hasn't posted", when: "marked used Oct 5" });
   const dining = { ...hilton, credit: { ...hilton.credit, name: "Dining credit" }, markedOn: null };
-  assert.equal(checkText(portfolio, dining).name, "Dining credit on biz plat HK7", "not \"Dining credit credit\"");
-  assert.equal(checkText(portfolio, dining).when, "Q4 ends Dec 31");
+  assert.equal(checkText(portfolio, dining, today).name, "Dining credit on biz plat HK7", "not \"Dining credit credit\"");
+  assert.equal(checkText(portfolio, dining, today).when, "Q4 ends Dec 31");
 });
 
 test("payment status: statement due soon, paid, overdue", () => {

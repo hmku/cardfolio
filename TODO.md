@@ -64,6 +64,18 @@ done and move them to **Done** with the date.
       transactional like the new `cardfolio_*` functions. New cards, product changes/undo and
       credit uses already are.
 
+- [ ] Reminder cron and server code read `plaid_item_status`, which returns nothing for the
+      service-role client (it filters by signed-in member): read `plaid_items` server-side so
+      the cron knows each login's history status and institution name.
+- [ ] `isDuplicateLogin` in `app/lib/core/finance.ts` is only used by
+      `tests/plaid-server.test.ts` (the app uses `planLoginConnect`): remove it with its test.
+- [ ] Re-inviting someone who's already a member resets them to pending (`inviteMember` upserts
+      `accepted_at: null`); skip members who already accepted.
+- [ ] Investment transactions Plaid stops returning (cancelled) are never deleted; delete them
+      within Plaid's 24-month window on sync.
+- [ ] Decide: should 5/24 count 24 calendar months (`addMonths(approved, 24)`) instead of 730
+      days? They differ by a day around leap years.
+
 ## Agents
 
 - [ ] (Parked) Agent access over MCP. Built and then removed on 2026-09-30 because clients
@@ -143,6 +155,8 @@ done and move them to **Done** with the date.
         of a period (marked Nov 30, credited Dec 2) isn't confirmed once the new period starts,
         and its posting may be suggested for the new period. Check against real postings
         after a month boundary; if it happens, also check the previous period for ~2 weeks.
+  - [ ] Undated uses from the sheet import show "hasn't posted" straight away when nothing
+        posted (no date to wait from). Fine unless the sheet is imported again mid-period.
   - [ ] If a credit keeps showing "hasn't posted" although it did, its bank description doesn't
         match: add an alias in `CREDIT_ALIASES` (`app/lib/core/card-plaid.ts`).
   - [ ] Check that bonus spend roughly matches the issuer's tracker for a card in its window,
@@ -186,6 +200,17 @@ done and move them to **Done** with the date.
       history.
 
 ## Done
+- 2026-12-12: Review and cleanup pass (three agents: credits, finance pages, server). Credit
+  checks pool every Plaid card linked to an account, follow credits that post after a product
+  change, don't re-suggest postings that confirm a partial use marked by hand, and no longer
+  flash "not posted" right after a tap. Connecting a bank removes the Plaid login again if any
+  step fails before it's saved (it used to stay live and use up a Trial connection); bad
+  request bodies get 400s; the Google Sheet export and balance snapshots use the household's
+  time zone for "today"; one household's error no longer stops the reminder cron; hidden
+  members don't see investment counts after a sync. Finance: the drawer's "Always
+  categorize" uses the account's own rule, deleting a category lets rules categorize its
+  transactions again, the 12-month Cash flow comparison counts Feb 29, and a slow reload
+  can't overwrite newer chart data. Last year's dates show their year ("Dec 23, 2025").
 - 2026-12-12: Credit confirmations: credits checked off by hand on a Plaid-linked card are
   checked against the bank's statement credits (`creditConfirmations` in
   `app/lib/core/card-plaid.ts`): the Credits grid and card drawer show confirmed / waiting /

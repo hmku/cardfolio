@@ -73,8 +73,6 @@ done and move them to **Done** with the date.
       `accepted_at: null`); skip members who already accepted.
 - [ ] Investment transactions Plaid stops returning (cancelled) are never deleted; delete them
       within Plaid's 24-month window on sync.
-- [ ] Decide: should 5/24 count 24 calendar months (`addMonths(approved, 24)`) instead of 730
-      days? They differ by a day around leap years.
 
 ## Agents
 
@@ -200,6 +198,9 @@ done and move them to **Done** with the date.
       history.
 
 ## Done
+- 2026-12-12: 5/24 follows the data points instead of 730 days: a card drops off on the first
+  day of the month after its 24-month anniversary (`fiveTwentyFourDrop` in
+  `app/lib/core/stats.ts`), so the Dec 2024 cards drop Jan 1, 2027, not Dec 8 / Dec 14.
 - 2026-12-12: Review and cleanup pass (three agents: credits, finance pages, server). Credit
   checks pool every Plaid card linked to an account, follow credits that post after a product
   change, don't re-suggest postings that confirm a partial use marked by hand, and no longer

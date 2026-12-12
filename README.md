@@ -72,7 +72,9 @@ rules, snapshots, cash flow) is in `app/lib/core/finance.ts`.
 Rules that follow from this:
 
 - **5/24** counts accounts (not products) whose first product is personal and that were
-  approved in the last 24 months. Product changes never count.
+  approved in the last 24 months. Product changes never count. A card drops off on the first
+  day of the month after its 24-month anniversary (approved Jan 15, 2023 → off Feb 1, 2025),
+  which is what applicants' data points show (Chase doesn't publish the rule).
 - **Card numbers** are stored, not recomputed, so adding a forgotten old card never
   renumbers the others. New cards and product changes get the next free number.
 - **Card-year credits and annual fee dates** follow the account's approval anniversary.

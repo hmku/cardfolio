@@ -1,21 +1,29 @@
 import { creditIsDue, creditState, eligibleHoldings, type Period } from "./credits.ts";
-import { addMonths, DAY_MS, daysBetween, isoDate, nextAnniversary, parseDate } from "./dates.ts";
+import { addMonths, atNoon, daysBetween, isoDate, nextAnniversary, parseDate } from "./dates.ts";
 import type { PaymentStatus } from "./card-plaid.ts";
 import type { Account, ActionRule, Credit, Holding, Portfolio } from "./model.ts";
 import { accountAction } from "./rules.ts";
 
-/** Accounts that count toward Chase 5/24: personal cards approved in the last 24 months. */
+/**
+ * When a card stops counting toward Chase 5/24: the first day of the month after its 24-month
+ * anniversary (approved Jan 15, 2023 → off Feb 1, 2025). Chase hasn't published the rule; this
+ * is what applicants' data points consistently show.
+ */
+export function fiveTwentyFourDrop(approved: Date) {
+  return new Date(approved.getFullYear(), approved.getMonth() + 25, 1, 12);
+}
+
+/** Accounts that count toward Chase 5/24: personal cards opened (not product changes) that haven't dropped off yet. */
 export function fiveTwentyFour(portfolio: Portfolio, personId: number, today: Date) {
-  const cutoff = today.getTime() - 730 * DAY_MS;
   const counted = portfolio.accounts.filter((account) => {
     if (account.personId !== personId || account.openedVia === "product_change") return false;
     const approved = parseDate(account.approvedOn);
-    if (!approved || approved.getTime() < cutoff) return false;
+    if (!approved || fiveTwentyFourDrop(approved).getTime() <= atNoon(today).getTime()) return false;
     const first = portfolio.holdingsOf(account.id)[0];
     return portfolio.product(first?.productId ?? -1)?.kind === "personal";
   });
-  const oldest = counted.map((account) => parseDate(account.approvedOn)!.getTime()).sort((left, right) => left - right)[0];
-  return { count: counted.length, accounts: counted, nextDrop: oldest === undefined ? null : new Date(oldest + 730 * DAY_MS) };
+  const drops = counted.map((account) => fiveTwentyFourDrop(parseDate(account.approvedOn)!).getTime()).sort((left, right) => left - right);
+  return { count: counted.length, accounts: counted, nextDrop: drops.length ? new Date(drops[0]) : null };
 }
 
 export function personStats(portfolio: Portfolio, personId: number, today: Date) {

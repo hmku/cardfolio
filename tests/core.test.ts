@@ -20,7 +20,7 @@ import { bankAccountLabel, cardLabel } from "../app/lib/presentation/account-lab
 import { DEFAULT_TRANSACTION_FILTERS, filtersToQuery, groupByDate } from "../app/lib/presentation/transaction-view.ts";
 import { accountAction } from "../app/lib/core/rules.ts";
 import { parseOffer, planSheetImport, planToPortfolioData } from "../app/lib/core/sheet-import.ts";
-import { bonusStatus, dueItems, feeStatus, fiveTwentyFour, personStats } from "../app/lib/core/stats.ts";
+import { bonusStatus, dueItems, feeStatus, fiveTwentyFour, fiveTwentyFourDrop, personStats } from "../app/lib/core/stats.ts";
 import { parseCsv } from "../scripts/import-sheet.ts";
 
 const today = new Date(2026, 8, 29, 12);
@@ -83,9 +83,16 @@ test("stats match the sheet's stats tab", () => {
   const harrison = fiveTwentyFour(portfolio, personId("Harrison"), today);
   const sophia = fiveTwentyFour(portfolio, personId("Sophia"), today);
   assert.equal(harrison.count, 4);
-  assert.equal(isoDate(harrison.nextDrop!), "2026-12-08");
+  // Cards drop off on the first of the month after their 24-month anniversary (Dec 2024 → Jan 1, 2027).
+  assert.equal(isoDate(harrison.nextDrop!), "2027-01-01");
   assert.equal(sophia.count, 3);
-  assert.equal(isoDate(sophia.nextDrop!), "2026-12-14");
+  assert.equal(isoDate(sophia.nextDrop!), "2027-01-01");
+  assert.equal(isoDate(fiveTwentyFourDrop(new Date(2023, 0, 15, 12))), "2025-02-01");
+  assert.equal(isoDate(fiveTwentyFourDrop(new Date(2023, 11, 31, 12))), "2026-01-01");
+  // Still counted on Jan 31, 2027 (more than 730 days after Dec 9, 2024), gone on Feb 1.
+  const stillCounted = fiveTwentyFour(portfolio, personId("Harrison"), new Date(2026, 11, 31, 12));
+  assert.ok(stillCounted.accounts.some((account) => account.approvedOn?.startsWith("2024-12")));
+  assert.ok(!fiveTwentyFour(portfolio, personId("Harrison"), new Date(2027, 0, 1, 12)).accounts.some((account) => account.approvedOn?.startsWith("2024-12")));
   assert.equal(personStats(portfolio, personId("Harrison"), today).pending, 1);
 });
 

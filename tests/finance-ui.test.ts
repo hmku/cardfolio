@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chartWindowEnd, elapsedMonths, transactionOrFilter, transactionsBefore } from "../app/lib/core/finance.ts";
-import { snapshotKey, snapshotLoadStart, withLiveEnd } from "../app/lib/core/investments.ts";
+import { balanceSeries, snapshotKey, snapshotLoadStart, withLiveEnd } from "../app/lib/core/investments.ts";
 import { splitMask } from "../app/lib/presentation/account-labels.ts";
 import { darkTextOn, niceStep, niceTicks, percent, signedMoney, signedPercent, tickLabels, timeAxisLabels } from "../app/lib/presentation/finance-format.ts";
 import { monthName } from "../app/lib/presentation/format.ts";
+import { csvAmount, csvField, transactionsCsv } from "../app/lib/presentation/transaction-view.ts";
 
 test("the 12-month averages count only the elapsed part of this month", () => {
   assert.equal(elapsedMonths("2026-11-30", 12), 12);
@@ -156,4 +157,39 @@ test("segment labels pick dark ink on light fills and white on dark ones", () =>
   assert.equal(darkTextOn("rgba(93, 105, 118, 1)"), false);
   assert.equal(darkTextOn("#008300"), false);
   assert.equal(darkTextOn("var(--cat-1)"), null);
+});
+
+test("an archived manual account counts in net worth history through the day it was archived", () => {
+  const snapshots = [
+    { date: "2026-11-01", plaidAccountId: 1, manualAccountId: null, balanceCents: 1_000 },
+    { date: "2026-11-01", plaidAccountId: null, manualAccountId: 7, balanceCents: 500 },
+    { date: "2026-11-02", plaidAccountId: 1, manualAccountId: null, balanceCents: 1_100 },
+    { date: "2026-11-03", plaidAccountId: 1, manualAccountId: null, balanceCents: 1_200 },
+    { date: "2026-11-04", plaidAccountId: 1, manualAccountId: null, balanceCents: 1_300 },
+  ];
+  const lastDays = new Map([["m7", "2026-11-02"]]);
+  assert.deepEqual(balanceSeries(snapshots, undefined, lastDays).map((point) => point.valueCents), [1_500, 1_600, 1_200, 1_300], "carried forward through Nov 2, gone from Nov 3");
+  assert.deepEqual(balanceSeries(snapshots).map((point) => point.valueCents), [1_500, 1_600, 1_700, 1_800], "without an end it carries forward for good");
+  // A snapshot written after the last day (e.g. on the archive day after the sync) doesn't count.
+  const late = [...snapshots, { date: "2026-11-03", plaidAccountId: null, manualAccountId: 7, balanceCents: 900 }];
+  assert.deepEqual(balanceSeries(late, undefined, lastDays).map((point) => point.valueCents), [1_500, 1_600, 1_200, 1_300]);
+});
+
+test("transactions CSV: signed amounts, short account names and safe text", () => {
+  assert.equal(csvAmount(-1234), "-12.34");
+  assert.equal(csvAmount(120_000), "1200.00");
+  assert.equal(csvAmount(5), "0.05");
+  assert.equal(csvField('Joe\'s "Diner", NYC'), '"Joe\'s ""Diner"", NYC"');
+  assert.equal(csvField("=HYPERLINK(1)"), "'=HYPERLINK(1)", "no formulas");
+  assert.equal(csvField("-12.34", { number: true }), "-12.34");
+  const csv = transactionsCsv([
+    { date: "2026-11-03", merchantName: "Uber", name: "UBER TRIP", categoryId: 7, plaidAccountId: 2, amountCents: -1_850, notes: "to airport\nlate", excluded: false },
+    { date: "2026-11-01", merchantName: null, name: "PAYROLL", categoryId: null, plaidAccountId: 1, amountCents: 300_000, notes: null, excluded: true },
+  ], { category: (id) => (id === 7 ? "Transportation" : ""), account: (id) => (id === 2 ? "biz plat HK9" : "Checking ··1234") });
+  assert.equal(csv, [
+    "Date,Merchant,Description,Category,Account,Amount,Notes,Excluded",
+    '2026-11-03,Uber,UBER TRIP,Transportation,biz plat HK9,-18.50,"to airport\nlate",no',
+    "2026-11-01,PAYROLL,PAYROLL,,Checking ··1234,3000.00,,yes",
+    "",
+  ].join("\r\n"));
 });

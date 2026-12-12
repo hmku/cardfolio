@@ -8,11 +8,10 @@ import {
   type BankAccount, type Category, type CategoryRule, type FinanceContext,
 } from "../lib/finance-data";
 import { bankAccountLabel } from "../lib/presentation/account-labels";
-import { CategoryPicker, categoryLabel, KIND_LABELS } from "./CategoryPicker";
+import { CategoryPicker, categoryLabel, KIND_CHOICES, KIND_LABELS, KIND_ORDER as KINDS } from "./CategoryPicker";
 import { ConfirmButton, Drawer } from "./ui";
 import { errorText } from "../lib/api";
 
-const KINDS: CategoryKind[] = ["expense", "income", "transfer"];
 const FIELD_LABELS: Record<RuleField, string> = { any: "Merchant or description", merchant: "Merchant", name: "Description" };
 
 type Props = {
@@ -52,7 +51,7 @@ function CategoryRow({ category, context, run }: { category: Category; context: 
       <input className="emoji-input" aria-label={`${category.name} emoji`} maxLength={8} value={emoji} placeholder="·" onChange={(event) => setEmoji(event.target.value)} onBlur={saveEmoji} />
       <input className="search" aria-label={`${category.name} name`} value={name} onChange={(event) => setName(event.target.value)} onBlur={saveName} />
       <select aria-label={`${category.name} kind`} value={category.kind} onChange={(event) => void run(() => saveCategory(context, category.id, { kind: event.target.value as CategoryKind }), "Saved")}>
-        {KINDS.map((kind) => <option key={kind} value={kind}>{kind === "expense" ? "Spending" : kind === "income" ? "Income" : "Transfer"}</option>)}
+        {KINDS.map((kind) => <option key={kind} value={kind}>{KIND_CHOICES[kind]}</option>)}
       </select>
       <ConfirmButton label={`Delete ${category.name}`} onConfirm={() => void run(() => deleteCategory(context, category.id), `Deleted ${category.name}`)} />
     </div>
@@ -134,7 +133,7 @@ export function CategorySettings({ context, portfolio, categories, rules, accoun
           <input className="emoji-input" aria-label="New category emoji" maxLength={8} value={newEmoji} placeholder="🙂" onChange={(event) => setNewEmoji(event.target.value)} />
           <input className="search" aria-label="New category name" placeholder="Name" value={newName} onChange={(event) => setNewName(event.target.value)} />
           <select aria-label="New category kind" value={newKind} onChange={(event) => setNewKind(event.target.value as CategoryKind)}>
-            <option value="expense">Spending</option><option value="income">Income</option><option value="transfer">Transfer</option>
+            {KINDS.map((kind) => <option key={kind} value={kind}>{KIND_CHOICES[kind]}</option>)}
           </select>
           <button type="submit" className="btn small" disabled={!newName.trim() || busy}>Add</button>
         </div>

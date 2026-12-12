@@ -21,14 +21,6 @@ export function transactionAmount(cents: number) {
   return cents > 0 ? `+${exact.format(cents / 100)}` : exact.format(Math.abs(cents) / 100);
 }
 
-const compact = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 });
-
-/** "$1.2M", "$350K", "−$4K": for chart axes. */
-export function moneyCompact(cents: number) {
-  const text = compact.format(Math.abs(cents) / 100);
-  return cents < 0 ? `−${text}` : text;
-}
-
 /** "+$1,234" for a gain, "−$56" for a loss. */
 export function signedMoney(cents: number) {
   // Rounds to whole dollars, so under 50¢ either way is a plain "$0", not "+$0" or "−$0".

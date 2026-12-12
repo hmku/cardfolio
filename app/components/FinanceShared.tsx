@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Portfolio } from "../lib/core/model";
 import type { FinanceContext } from "../lib/finance-data";
 import type { TransactionFilters } from "../lib/presentation/transaction-view";
@@ -23,25 +23,29 @@ export type FinancePageProps = {
 
 /**
  * Loads data for a page: `data` is null until the first load finishes; `reload()` loads again.
- * The loader must be stable (useCallback) or it reloads on every render.
+ * The loader must be stable (useCallback) or it reloads on every render. Only the latest load
+ * counts, so a slow reload started before the loader changed (say, a different chart range)
+ * can't overwrite the newer data.
  */
 export function useFinanceLoad<T>(load: () => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
-  const reload = useCallback(async () => {
-    try {
-      setData(await load());
-      setError("");
-    } catch (reason) {
-      setError(errorText(reason, "Couldn't load this page."));
-    }
+  const latest = useRef(0);
+  // Each load takes a number; its result is used only while no later load has started.
+  const start = useCallback(() => {
+    const id = ++latest.current;
+    const current = () => id === latest.current;
+    return load().then(
+      (value) => { if (current()) { setData(value); setError(""); } },
+      (reason) => { if (current()) setError(errorText(reason, "Couldn't load this page.")); },
+    );
   }, [load]);
   useEffect(() => {
-    let active = true;
-    load().then((value) => { if (active) { setData(value); setError(""); } }, (reason) => { if (active) setError(errorText(reason, "Couldn't load this page.")); });
-    return () => { active = false; };
-  }, [load]);
-  return { data, error, reload };
+    start();
+    // A load still running when the loader changes or the page closes is dropped.
+    return () => { latest.current += 1; };
+  }, [start]);
+  return { data, error, reload: start };
 }
 
 /** Page frame: a heading row (title + optional actions), a load error, then the content. */

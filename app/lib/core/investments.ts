@@ -110,10 +110,11 @@ export function snapshotKey(snapshot: { plaidAccountId: number | null; manualAcc
 
 export type PeriodChange = { startDate: string; startCents: number; endCents: number; changeCents: number; percent: number | null };
 
-/** Change from the first to the last point of a (sliced) series; null with fewer than one point. */
-export function periodChange(series: SeriesPoint[], endCents = series.at(-1)?.valueCents): PeriodChange | null {
-  if (!series.length || endCents === undefined) return null;
+/** Change from the first to the last point of a (sliced) series; null for an empty one. */
+export function periodChange(series: SeriesPoint[]): PeriodChange | null {
+  if (!series.length) return null;
   const start = series[0];
+  const endCents = series[series.length - 1].valueCents;
   const changeCents = endCents - start.valueCents;
   return { startDate: start.date, startCents: start.valueCents, endCents, changeCents, percent: start.valueCents === 0 ? null : changeCents / Math.abs(start.valueCents) };
 }
@@ -297,7 +298,7 @@ export function allocationByClass(positions: Position[]): Slice[] {
 
 /** Value per account ("p<plaid id>" or "m<manual id>"), largest first. */
 export function allocationByAccount(positions: Position[]): Slice[] {
-  return slices(positions.flatMap((position) => position.accounts.map((account) => [account.plaidAccountId !== null ? `p${account.plaidAccountId}` : `m${account.manualAccountId}`, account.valueCents] as [string, number])));
+  return slices(positions.flatMap((position) => position.accounts.map((account) => [snapshotKey(account), account.valueCents] as [string, number])));
 }
 
 function slices(entries: [string, number][]): Slice[] {

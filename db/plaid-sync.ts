@@ -24,6 +24,7 @@ import {
   type SyncProduct,
 } from "@/app/lib/core/finance";
 import { decryptToken, getAccounts, noteItemError, plaid, PlaidApiError, syncItemAccounts, type PlaidAccount } from "./plaid";
+import { linkTransfers } from "./transfers";
 import { errorMessage, householdToday } from "./storage";
 
 /**
@@ -534,6 +535,9 @@ async function syncLeasedItem(context: SyncContext, itemId: number, options: Syn
       }
     }
   }
+
+  // Pair card payments and transfers between the household's accounts; a failure here never fails the sync.
+  if (result.products.transactions === "ok") await linkTransfers(context).catch((reason) => console.error("Couldn't link transfers", reason));
 
   // Read the status now, not at the start: a webhook may have flagged the login meanwhile.
   const current = must(await context.db.from("plaid_items").select("status, error_code, synced_products").eq("id", item.id).maybeSingle(), "load the bank connection");

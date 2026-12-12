@@ -23,7 +23,8 @@ export function categoryLabel(category: Category | null | undefined) {
  */
 export function CategoryPicker({ categories, value, onChange, label, allowNone, placeholder, autoOpen, disabled }: {
   categories: Category[];
-  value: number | null;
+  /** The current category (null = uncategorized), or undefined when nothing is chosen (bulk edits). */
+  value: number | null | undefined;
   onChange: (id: number | null) => void;
   label: string;
   /** Offer "Uncategorized" as a choice. */
@@ -50,7 +51,7 @@ export function CategoryPicker({ categories, value, onChange, label, allowNone, 
   const optionId = (id: number | null) => `${listId}-${id ?? "none"}`;
   const activeId = activeIndex >= 0 ? optionId(choices[activeIndex]) : undefined;
   useEffect(() => { if (activeId && active !== null) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" }); }, [activeId, active]);
-  const current = value === null ? null : categories.find((category) => category.id === value);
+  const current = value === null || value === undefined ? null : categories.find((category) => category.id === value);
   const close = () => { setOpen(false); setQuery(""); setActive(null); };
   const choose = (id: number | null) => { onChange(id); close(); };
 

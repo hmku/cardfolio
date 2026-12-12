@@ -21,13 +21,18 @@ Credits, Transactions, Cash flow, Investments and Accounts. The card tabs:
   kept, and switching back restores it).
 - **Transactions**: every synced transaction, newest first and grouped by day, with search,
   date presets and filters (account, category, money in/out, excluded, unreviewed). Tap one
-  to change its category, add notes, exclude it from cash flow or mark it reviewed, or to
-  always categorize that merchant (a rule, optionally applied to past transactions). Tick
-  several to change them together. "Manage categories" edits categories and rules.
+  to change its category (which also marks it reviewed), add notes, exclude it from cash flow
+  or mark it reviewed, or to always categorize that merchant (a rule, optionally applied to
+  past transactions). Tick several to change them together (set or clear the category,
+  exclude, mark reviewed). "N to review" counts unreviewed transactions matching the other
+  filters and toggles "Unreviewed only". "Export CSV" downloads every transaction matching the
+  filters. A transfer between your own accounts (a card payment from checking) shows
+  "Transfer" and, in the drawer, what it's linked to, with Unlink. "Manage categories" edits
+  categories and rules (edit a rule in place, then save or save and apply to past).
 - **Cash flow**: income, spending, net and savings rate for a month or the last 12 months,
   a monthly income vs spending chart, and spending and income by category plus top
   merchants. Tap a category or merchant to see its transactions. Transfers (like card
-  payments) and excluded transactions never count.
+  payments: a transfer category or a linked pair) and excluded transactions never count.
 - **Investments**: total value, cost basis and unrealized gain; value over time (history
   starts when an account is connected); allocation by type and by account; holdings
   combined across accounts by security (tap one held in several accounts to see each);
@@ -59,11 +64,11 @@ everyone signed in.
 | `action_rules` | Review rules (annual fee window, NLL, Ink Cash, RedCard). |
 | `plaid_items` | Bank logins connected through Plaid (access token encrypted), with sync status and the `/transactions/sync` cursor. A disconnected login stays with `removed_at` set and no token, so its accounts keep their history. Server-only; browsers see the token-free view `plaid_item_status` (server code reads `plaid_items` itself: the view filters by the signed-in member). |
 | `plaid_accounts` | The accounts in each login (cards, checking, brokerage…), a card's link to `accounts`, balances (current, available, limit, as Plaid reports them: a card's balance is the positive amount owed), card statement details from Liabilities (last statement, minimum payment, due date, last payment) and an optional owner (`person_id`). `disconnected_at` is set when its login was disconnected: it keeps its transactions and history but has no balance. Members can read it and set `person_id`. |
-| `transactions` | One row per Plaid transaction. `amount_cents` is **positive for money in, negative for money out** (Plaid's sign flipped). Plaid's merchant, logo and personal finance category are kept; members may change `category_id` (with `category_source = 'manual'`), `notes`, `excluded` (hide from cash flow) and `reviewed`. `search_text` (merchant, description, notes, lower-cased, trigram-indexed) backs search. |
+| `transactions` | One row per Plaid transaction. `amount_cents` is **positive for money in, negative for money out** (Plaid's sign flipped). Plaid's merchant, logo and personal finance category are kept; members may change `category_id` (with `category_source = 'manual'`), `notes`, `excluded` (hide from cash flow) and `reviewed`. `transfer_transaction_id` links the two sides of a transfer between the household's accounts (both rows point at each other; never in cash flow); `transfer_dismissed` marks a pair a member unlinked so the sync leaves it alone. `search_text` (merchant, description, notes, lower-cased, trigram-indexed) backs search. |
 | `categories` | The household's categories: name, `kind` (`income`, `expense`, `transfer`; transfers never count in cash flow), emoji, color, sort, and the Plaid category codes (`plaid_categories`) that map to it by default. A default set is added for each household. |
-| `category_rules` | "Merchant or description contains …" (optionally on one account) → category, optionally also excluded. Account-specific rules win, then the longest text. |
+| `category_rules` | "Merchant or description contains …" (optionally on one account) → category, optionally also excluded. Account-specific rules win, then the longest text. "Apply to past" runs in Postgres (`cardfolio_apply_rule`). |
 | `securities`, `holdings`, `investment_transactions` | Investments from Plaid: securities, current positions per account (quantity, cost basis, institution price and value) and the last 24 months of buys, sells, dividends and fees (`amount_cents` positive = cash into the account). |
-| `manual_accounts` | Accounts Plaid can't see (private investments like Edgar Street Capital, real estate, vehicles, loans): kind, balance, `liability`, optional owner. Managed in the browser. |
+| `manual_accounts` | Accounts Plaid can't see (private investments like Edgar Street Capital, real estate, vehicles, loans): kind, balance, `liability`, optional owner, `archived` (with `archived_at`, set by a trigger; net worth history counts an archived account through that day). Managed in the browser. |
 | `balance_snapshots` | One balance per account per day (Plaid or manual), as the account's contribution to net worth: assets positive, debts negative. Drives the net worth history. |
 
 Synced Plaid data is written only by the server; browsers read it under row-level security.
@@ -273,6 +278,12 @@ How a sync works (`db/plaid-sync.ts`):
   category mapped from Plaid's personal finance category. Later syncs never change a
   category someone picked by hand, and a posted transaction keeps the notes and category of
   the pending one it replaces.
+- **Transfers**: after each transactions sync, `db/transfers.ts` pairs money out of one
+  household account with the same amount coming into another within 5 days, when both look
+  like a payment or transfer (a transfer category, Plaid's TRANSFER_IN/OUT or LOAN_PAYMENTS, or
+  words like "payment", "autopay", "transfer", "thank you"), and links both rows
+  (`app/lib/core/transfers.ts`, `cardfolio_link_transfers`). Linked rows never count in cash
+  flow. A payment whose other side isn't connected keeps its category (e.g. Credit card payments).
 - **Snapshots**: every sync writes today's balance for each account; the daily job also
   carries manual accounts forward, so net worth history has a point per day.
 - **Disconnecting** (Settings → Bank connections → Disconnect) removes the login at Plaid

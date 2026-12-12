@@ -88,7 +88,8 @@ export type StoredRuleTarget = RuleTarget & { id: number; categoryId: number | n
 /**
  * Applying `rule` to stored transactions: the ids of those it wins under matchRule (as at sync
  * time, so a more specific rule keeps its matches) and that it would change. Transactions
- * categorized by hand are left alone.
+ * categorized by hand are left alone. The reference for the Postgres `cardfolio_apply_rule`
+ * (migration 20261212000303), which "Apply to past" runs: change both together.
  */
 export function transactionsForRule(rule: RuleLike, rules: RuleLike[], transactions: StoredRuleTarget[]) {
   const all = [...rules.filter((item) => item.id !== rule.id), rule];
@@ -300,12 +301,19 @@ export function snapshotRows(input: {
 
 // ---------- cash flow ----------
 
-export type CashFlowTransaction = { date: string; amountCents: number; categoryId: number | null; excluded: boolean };
+export type CashFlowTransaction = {
+  date: string;
+  amountCents: number;
+  categoryId: number | null;
+  excluded: boolean;
+  /** The other side of a transfer between the household's own accounts (core/transfers.ts), if linked. */
+  transferId?: number | null;
+};
 export type CashFlowMonth = { month: string; incomeCents: number; expenseCents: number; netCents: number };
 
 /**
- * Income and spending per month (YYYY-MM, newest first). Excluded transactions and
- * transfer categories never count. Uncategorized money in counts as income and money out as
+ * Income and spending per month (YYYY-MM, newest first). Excluded transactions, linked
+ * transfers and transfer categories never count. Uncategorized money in counts as income and money out as
  * spending; expense-category refunds reduce spending, and income-category reversals reduce income.
  */
 export function cashFlowByMonth(transactions: CashFlowTransaction[], categories: { id: number; kind: CategoryKind }[]): CashFlowMonth[] {
@@ -552,9 +560,13 @@ export function monthsBefore(date: string, months: number) {
 
 // ---------- cash flow breakdowns (Cash flow page) ----------
 
-/** How a transaction counts in cash flow: income, spending, or not at all (excluded or a transfer). */
-export function cashFlowSide(transaction: Pick<CashFlowTransaction, "amountCents" | "categoryId" | "excluded">, kinds: Map<number, CategoryKind>): "income" | "expense" | null {
+/**
+ * How a transaction counts in cash flow: income, spending, or not at all (excluded, linked to the
+ * other side of a transfer between the household's accounts, or in a transfer category).
+ */
+export function cashFlowSide(transaction: Pick<CashFlowTransaction, "amountCents" | "categoryId" | "excluded" | "transferId">, kinds: Map<number, CategoryKind>): "income" | "expense" | null {
   if (transaction.excluded) return null;
+  if (transaction.transferId !== undefined && transaction.transferId !== null) return null;
   const kind = transaction.categoryId === null ? null : kinds.get(transaction.categoryId) ?? null;
   if (kind === "transfer") return null;
   if (kind === "income" || (kind === null && transaction.amountCents > 0)) return "income";

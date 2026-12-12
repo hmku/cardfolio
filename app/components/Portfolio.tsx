@@ -26,7 +26,7 @@ import { TransactionsPage } from "./TransactionsPage";
 import type { FinanceContext } from "../lib/finance-data";
 import { CheckIcon, Dot, personTone, Toast, type ToastMessage } from "./ui";
 import { DEFAULT_TRANSACTION_FILTERS, type TransactionFilters } from "../lib/presentation/transaction-view";
-import { money, recentDate, shortDate } from "../lib/presentation/format";
+import { money, recentDate } from "../lib/presentation/format";
 
 /** `userId` keys the session: token refreshes don't reload anything (API calls read the latest token). */
 type Props = { db: SupabaseClient; userId: string; onSignOut: () => Promise<void> };

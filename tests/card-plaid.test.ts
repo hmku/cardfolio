@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  bonusProgress, CONFIRM_WAIT_DAYS, creditConfirmations, creditKeywords, creditMatchScore, creditSuggestions, isAnnualFee, isBonusSpend, isCardPayment, latestFeePosting,
+  bonusProgress, CARRY_OVER_DAYS, CONFIRM_WAIT_DAYS, creditChecks, creditConfirmations, creditKeywords, creditMatchScore, creditSuggestions, isAnnualFee, isBonusSpend, isCardPayment, latestFeePosting,
   linkedCard, paymentStatus, paymentsDue, suggestionKey, summarizeCardPlaid,
   type CardPlaidData, type CardTransaction, type LinkedCard,
 } from "../app/lib/core/card-plaid.ts";
+import { creditAmount, creditState, creditSummary, parseAmountOverrides } from "../app/lib/core/credits.ts";
+import { exportTables } from "../app/lib/core/export.ts";
 import { indexPortfolio, type Account, type Cadence, type Credit, type CreditUse, type Holding } from "../app/lib/core/model.ts";
 import { dailyReminder } from "../app/lib/core/reminders.ts";
 import { dueItems } from "../app/lib/core/stats.ts";
@@ -380,4 +382,125 @@ test("annual fee postings and the unlinked case", () => {
   assert.equal(empty.byAccount.size, 0);
   assert.deepEqual(empty.payments, []);
   assert.deepEqual(cardStatus(portfolio, plat, holdings[0], today, null), cardStatus(portfolio, plat, holdings[0], today));
+});
+
+// ---------- 2026-12-12 follow-ups ----------
+
+const manualUse = (id: number, name: string, holdingId: number, periodKey: string, amountCents: number, usedOn: string | null, extra: Partial<CreditUse> = {}): CreditUse =>
+  ({ id, creditId: byName(name).id, holdingId, periodKey, amountCents, usedOn, recordedBy: "Harrison", source: "manual", ...extra });
+
+test("a credit's own match keywords are added to its built-in ones", () => {
+  assert.deepEqual(creditKeywords({ name: "Hilton", matchKeywords: "Waldorf Astoria, conrad ,, hilton" }).phrases, ["hilton", "waldorf astoria", "conrad"]);
+  assert.deepEqual(creditKeywords({ name: "Uber Cash", matchKeywords: "ubereats" }), { phrases: ["uber", "ubereats"], unless: ["uber one"], exact: [] });
+  assert.deepEqual(creditKeywords({ name: "$200 Credit", matchKeywords: "travel credit" }).phrases, ["travel credit"], "keywords make a nameless credit matchable");
+  assert.deepEqual(creditKeywords({ name: "Dell", matchKeywords: null }).phrases, ["dell"]);
+  assert.ok(creditMatchScore({ name: "Travel", matchKeywords: "chase travel" }, { name: "CHASE TRAVEL CREDIT", merchantName: null }) > 0);
+  assert.equal(creditMatchScore({ name: "Uber Cash", matchKeywords: "ubereats" }, { name: "UBER ONE UBEREATS CREDIT", merchantName: null }), 0, "the alias's unless words still apply");
+
+  const portfolio = indexPortfolio({ ...fixture(), credits: credits.map((item) => (item.name === "Hilton" ? { ...item, matchKeywords: "waldorf" } : item)) });
+  const data: CardPlaidData = { cards: [card(11, 2)], transactions: [tx(11, "2026-10-20", 5000, "WALDORF ASTORIA STATEMENT CREDIT")] };
+  assert.deepEqual(creditSuggestions(fixture(), data, today).map((item) => item.credit.name), []);
+  assert.deepEqual(creditSuggestions(portfolio, data, today).map((item) => item.credit.name), ["Hilton"]);
+});
+
+test("a monthly credit can be worth more in some months (Uber Cash in December)", () => {
+  assert.deepEqual(parseAmountOverrides({ 12: 3500, 13: 100, 0: 5, 6: -1, 7: "9", 8: 1999.6 }), { 8: 2000, 12: 3500 });
+  assert.equal(parseAmountOverrides({}), null);
+  assert.equal(parseAmountOverrides([3500]), null);
+  assert.equal(parseAmountOverrides(null), null);
+
+  const uber = { ...byName("Uber Cash"), amountOverrides: { 12: 3500 } };
+  assert.equal(creditAmount(uber, new Date(2026, 11, 15, 12)), 3500);
+  assert.equal(creditAmount(uber, new Date(2026, 10, 15, 12)), 1500);
+  assert.equal(creditAmount({ ...byName("Resy"), amountOverrides: { 12: 50000 } }, new Date(2026, 11, 15, 12)), 10000, "only monthly credits");
+
+  const december = new Date(2026, 11, 3, 12);
+  const base = (uses: CreditUse[] = []) => indexPortfolio({ ...fixture(uses), credits: credits.map((item) => (item.id === uber.id ? uber : item)) });
+  const partly = base([manualUse(1, "Uber Cash", 11, "2026-12", 1500, "2026-12-01")]);
+  const state = creditState(partly, uber, holdings[0], december);
+  assert.equal(state.kind, "partial", "$15 of $35 in December");
+  assert.equal("amountCents" in state && state.amountCents, 3500);
+  assert.equal(creditState(base([manualUse(1, "Uber Cash", 11, "2026-11", 1500, "2026-11-01")]), uber, holdings[0], today).kind, "used", "$15 covers November");
+  assert.equal(creditSummary(partly, uber, [holdings[0]], december).remainingCents, 2000);
+  const auto = { ...uber, mode: "auto" as const };
+  const autoState = creditState(indexPortfolio({ ...base(), credits: [auto] }), auto, holdings[0], december);
+  assert.equal(autoState.kind === "used" && autoState.usedCents, 3500);
+
+  // Suggestions are capped at December's amount; To do, reminders and the export show it.
+  const data: CardPlaidData = { cards: [card(10, 1)], transactions: [tx(10, "2026-12-02", 3500, "Uber Cash Credit")] };
+  const [suggestion] = creditSuggestions(base(), data, december);
+  assert.deepEqual([suggestion.amountCents, suggestion.recordCents], [3500, 3500]);
+  const lateDecember = new Date(2026, 11, 20, 12);
+  const item = dueItems(base(), lateDecember).find((entry) => entry.kind === "credit" && entry.credit.id === uber.id)!;
+  assert.match(dueText(base(), item, lateDecember).text, /^Uber Cash \$35 on amex plat/);
+  assert.ok(dailyReminder(base(), new Date(2026, 11, 29, 12))!.lines.some((line) => line.startsWith("Uber Cash $35 on 1 amex plat")));
+  assert.deepEqual(exportTables(base(), december).credits.find((row) => row[1] === "Uber Cash")!.slice(2, 3), [35]);
+});
+
+test("a statement credit early in a new period confirms the previous period's use", () => {
+  assert.equal(CARRY_OVER_DAYS, 14);
+  const december = new Date(2026, 11, 3, 12);
+  const posting = tx(10, "2026-12-02", 1500, "Uber Cash Credit");
+  const data: CardPlaidData = { cards: [card(10, 1)], transactions: [posting] };
+
+  // Marked used Nov 30, credited Dec 2: November is confirmed; nothing is suggested for December.
+  const marked = fixture([manualUse(1, "Uber Cash", 11, "2026-11", 1500, "2026-11-30")]);
+  const checks = creditChecks(marked, data, december);
+  assert.equal(checks.current.get(`${byName("Uber Cash").id}:11`), undefined, "December isn't used");
+  const november = checks.previous.find((item) => item.credit.name === "Uber Cash")!;
+  assert.deepEqual([november.key, november.status, november.postedCents, november.needsCheck], [`${byName("Uber Cash").id}:11:2026-11`, "confirmed", 1500, false]);
+  assert.deepEqual(november.postings, [posting]);
+  assert.deepEqual(creditSuggestions(marked, data, december), []);
+  assert.deepEqual(summarizeCardPlaid(marked, data, december).previousConfirmations.map((item) => item.status), ["confirmed"]);
+
+  // December marked by hand too: the Dec 2 posting was November's, so December is still waiting.
+  const both = fixture([manualUse(1, "Uber Cash", 11, "2026-11", 1500, "2026-11-30"), manualUse(2, "Uber Cash", 11, "2026-12", 1500, "2026-12-01")]);
+  assert.equal(creditConfirmations(both, data, december).get(`${byName("Uber Cash").id}:11`)!.status, "waiting");
+
+  // November already confirmed by its own posting: the Dec 2 one is December's.
+  const confirmed: CardPlaidData = { ...data, transactions: [tx(10, "2026-11-28", 1500, "Uber Cash Credit"), posting] };
+  assert.deepEqual(creditSuggestions(marked, confirmed, december).map((item) => [item.transaction.date, item.period.key, item.recordCents]), [["2026-12-02", "2026-12", 1500]]);
+
+  // November not used at all: still suggested for December, once.
+  const unused = creditSuggestions(fixture(), data, december);
+  assert.deepEqual(unused.map((item) => [item.transaction.date, item.period.key, item.recordCents]), [["2026-12-02", "2026-12", 1500]]);
+  assert.deepEqual(creditChecks(fixture(), data, december).previous, []);
+
+  // Only the first CARRY_OVER_DAYS days of the period: a Dec 15 posting is December's.
+  const late: CardPlaidData = { ...data, transactions: [tx(10, "2026-12-15", 1500, "Uber Cash Credit")] };
+  const midDecember = new Date(2026, 11, 16, 12);
+  assert.equal(creditSuggestions(marked, late, midDecember).length, 1);
+  const edge: CardPlaidData = { ...data, transactions: [tx(10, "2026-12-14", 1500, "Uber Cash Credit")] };
+  assert.equal(creditSuggestions(marked, edge, midDecember).length, 0, "Dec 14 still counts for November");
+  assert.deepEqual(creditChecks(marked, edge, midDecember).previous, [], "the previous period is only checked for 14 days");
+
+  // Marked Nov 10, nothing since: a To do check through Dec 14, then it's gone.
+  const missing = fixture([manualUse(1, "Uber Cash", 11, "2026-11", 1500, "2026-11-10")]);
+  const check = creditChecks(missing, { ...data, transactions: [] }, december).previous[0];
+  assert.deepEqual([check.status, check.needsCheck], ["missing", true]);
+  assert.deepEqual(checkText(missing, check, december), { label: "Check", name: "Uber Cash credit on amex plat HK2", text: "Uber Cash credit on amex plat HK2 hasn't posted", when: "marked used Nov 10" });
+  assert.equal(checkText(missing, { ...check, markedOn: null }, december).when, "Nov ended Nov 30");
+  assert.deepEqual(creditChecks(missing, { ...data, transactions: [] }, new Date(2026, 11, 15, 12)).previous, []);
+});
+
+test("undated imported uses wait from the period's start and don't become To do checks", () => {
+  const hilton = `${byName("Hilton").id}:12`;
+  const data: CardPlaidData = { cards: [card(11, 2)], transactions: [] };
+  const imported = (extra: Partial<CreditUse> = {}) => fixture([manualUse(1, "Hilton", 12, "2026-Q4", 5000, null, { source: "import", recordedBy: "sheet import", ...extra })]);
+
+  // Q4 began Oct 1, more than CONFIRM_WAIT_DAYS ago: missing on the grid, but no To do check.
+  const found = creditConfirmations(imported({ createdAt: "2026-10-20T08:00:00Z" }), data, today).get(hilton)!;
+  assert.deepEqual([found.status, found.needsCheck, found.markedOn], ["missing", false, null]);
+  assert.equal(creditConfirmations(imported(), data, today).get(hilton)!.needsCheck, false, "no import time: assume the period began before it");
+  // Early in the period it's still waiting.
+  assert.equal(creditConfirmations(imported(), data, new Date(2026, 9, 5, 12)).get(hilton)!.status, "waiting");
+  // A posting anywhere in the period confirms it.
+  assert.equal(creditConfirmations(imported(), { ...data, transactions: [tx(11, "2026-10-02", 5000, "Hilton")] }, today).get(hilton)!.status, "confirmed");
+  // Imported before the period began (a later re-import can't do that, but a check is then fair), or undated by hand: a check.
+  assert.equal(creditConfirmations(imported({ createdAt: "2026-09-15T08:00:00Z" }), data, today).get(hilton)!.needsCheck, true);
+  assert.equal(creditConfirmations(imported({ source: "manual" }), data, today).get(hilton)!.needsCheck, true);
+  // A dated use alongside: the check counts from that date.
+  const mixed = fixture([manualUse(1, "Hilton", 12, "2026-Q4", 2500, null, { source: "import" }), manualUse(2, "Hilton", 12, "2026-Q4", 2500, "2026-10-30")]);
+  const both = creditConfirmations(mixed, data, today).get(hilton)!;
+  assert.deepEqual([both.status, both.markedOn], ["waiting", "2026-10-30"]);
 });

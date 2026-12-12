@@ -33,8 +33,16 @@ done and move them to **Done** with the date.
       Amex site itself couldn't be reached): Fine Hotels $300/half, Resy $100/qtr, lululemon $75/qtr,
       Airline fee $200/yr, Digital entertainment $25/mo, Uber Cash $15/mo, Uber One $120/yr,
       Walmart+ $12.95/mo, CLEAR $209/yr, Oura $200/yr, Equinox $300/yr. Delete any you won't
-      use in Settings → Card types and credits, or mark them not enrolled per card. Uber Cash is $35 in
-      December; the app can't vary a monthly amount yet, so log the extra $20 as a partial use.
+      use in Settings → Card types and credits, or mark them not enrolled per card.
+- [ ] **Set Uber Cash's December amount** once migration `20261212000203` is applied: Settings →
+      Card types and credits → Amex Platinum → Uber Cash → in the select under it pick
+      "December amount" and enter 35. December then counts $35 (a $15 use shows as partly
+      used). Do the same for any other monthly credit that changes in one month.
+- [ ] **Apply the credit migrations** `20261212000201_credit_dismissals.sql`,
+      `20261212000202_credit_match_keywords.sql` and `20261212000203_credit_amount_overrides.sql`.
+      Until then dismissals stay per browser and the new Settings fields don't save. Afterwards,
+      open Cardfolio once in each browser that dismissed suggestions (Harrison's and Sophia's
+      phones and computers): its old list moves into the shared table on that first load.
 - [ ] Stop editing the tracker, credits and stats tabs of the Google Sheet once the app is
       the source of truth.
 - [ ] **Monarch Money leftovers** from the 2026-11-01 manual cleanup:
@@ -143,18 +151,19 @@ done and move them to **Done** with the date.
   - [ ] Recheck the credit matcher once Chase and Sophia's Amex are connected (Transactions tab,
         search "credit"); Amex Platinum/Business Platinum descriptions were checked 2026-11-03.
         Chase's CSP "Hotel" and CSR "Travel"/"Dining" credits only match their own name for now.
-  - [ ] If an alias list isn't enough, add a per-credit keyword override (a `match_keywords`
-        column on `credits` plus a field in Settings → Card types and credits).
-  - [ ] Dismissed suggestions are remembered per browser (localStorage), so Sophia still sees
-        ones Harrison dismissed. Move them to a small table if that's annoying.
-  - [ ] A credit posted early in the next period (bought Oct 31, credited Nov 2) is suggested
-        for the new period; check how often that happens.
-  - [ ] Credit confirmations only look at the current period: a credit used at the very end
-        of a period (marked Nov 30, credited Dec 2) isn't confirmed once the new period starts,
-        and its posting may be suggested for the new period. Check against real postings
-        after a month boundary; if it happens, also check the previous period for ~2 weeks.
-  - [ ] Undated uses from the sheet import show "hasn't posted" straight away when nothing
-        posted (no date to wait from). Fine unless the sheet is imported again mid-period.
+  - [ ] After the first month boundary with real postings (early January 2027), check the
+        period-boundary rule (`carriedPostings` in `app/lib/core/card-plaid.ts`): a credit
+        marked used late last period and credited in the first 14 days of this one should show
+        confirmed and not be suggested again. A posting early in a period for a credit not used
+        at all last period is still suggested for the current period: if those keep belonging
+        to last period, record them there by hand (the grid only edits the current period) or
+        add a "record for last period" choice to the suggestion.
+  - [ ] Settings edits one month's amount per credit ("December amount"); the data
+        (`credits.amount_overrides`) allows every month. Add more rows if a credit ever needs two.
+  - [ ] `credit_dismissals` only loads keys from the last ~430 days and never deletes old
+        rows; prune them (e.g. in the reminder cron) if the table grows large.
+  - [ ] Dismissal changes reach the other member's open page through realtime or on the next
+        focus/reload; realtime isn't checked from the agent container (see AGENTS.md).
   - [ ] If a credit keeps showing "hasn't posted" although it did, its bank description doesn't
         match: add an alias in `CREDIT_ALIASES` (`app/lib/core/card-plaid.ts`).
   - [ ] Check that bonus spend roughly matches the issuer's tracker for a card in its window,
@@ -198,6 +207,18 @@ done and move them to **Done** with the date.
       history.
 
 ## Done
+- 2026-12-12: Credit follow-ups. Dismissed/accepted bank suggestions and dismissed "hasn't
+  posted" checks are shared by the household (`credit_dismissals`, migration
+  `20261212000201`; each browser's old localStorage list moves there on first load, Undo
+  deletes the row). Credits get optional "Extra bank words" (`credits.match_keywords`,
+  `20261212000202`), added to the built-in alias/name keywords, and monthly credits an amount
+  per month (`credits.amount_overrides`, `20261212000203`, "December amount" in Settings) used
+  for that month's state, suggestions cap, column header, To do, reminders and export
+  (`creditAmount` in `app/lib/core/credits.ts`). Period boundaries: a posting in the first 14
+  days of a period counts for the previous period when its credit was marked used by hand
+  there and isn't covered yet (confirms it, isn't suggested); the previous period's checks
+  stay in To do for those 14 days. Undated imported uses wait from the period's start and
+  never become To do checks.
 - 2026-12-12: 5/24 follows the data points instead of 730 days: a card drops off on the first
   day of the month after its 24-month anniversary (`fiveTwentyFourDrop` in
   `app/lib/core/stats.ts`), so the Dec 2024 cards drop Jan 1, 2027, not Dec 8 / Dec 14.

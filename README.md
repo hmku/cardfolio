@@ -52,9 +52,10 @@ everyone signed in.
 | `products` | Card types, e.g. "Chase Sapphire Reserve", with issuer, kind (personal / business / other) and usual fee. `slug` is the sheet's short name (`csr`). |
 | `accounts` | One row per credit line: applied/approved dates, how it was opened, status, closing date, welcome bonus, notes. |
 | `account_products` | The products an account has been over time. An upgrade or downgrade ends one row and starts the next; the account itself stays open. Each row stores its **card number** (`CSR #5`: the 5th time that person held a CSR, counting product changes) and optional **last digits**. |
-| `credits` | Recurring credits on a card type: amount, cadence (monthly, quarterly, twice a year, calendar year, card year), `mode` (`track`, `auto` = always used, `skip` = not using) and whether to remind. |
+| `credits` | Recurring credits on a card type: amount, cadence (monthly, quarterly, twice a year, calendar year, card year), `mode` (`track`, `auto` = always used, `skip` = not using) and whether to remind. Optional `match_keywords` (extra comma-separated bank-description phrases) and, for monthly credits, `amount_overrides` (a different amount in some months, `{"12": 3500}` = $35 in December). |
 | `credit_uses` | A credit used on a specific card in a specific period. Partial amounts add up. `source` is `manual`, `import` or `plaid` (a bank suggestion someone accepted). |
 | `credit_opt_outs` | Credits not tracked on a specific card ("not enrolled"). |
+| `credit_dismissals` | Bank credit suggestions dismissed or accepted, and "hasn't posted" checks dismissed, shared by the household (one row per key; Undo deletes it). |
 | `action_rules` | Review rules (annual fee window, NLL, Ink Cash, RedCard). |
 | `plaid_items` | Bank logins connected through Plaid (access token encrypted), with sync status and the `/transactions/sync` cursor. Server-only; browsers see the token-free view `plaid_item_status`. |
 | `plaid_accounts` | The accounts in each login (cards, checking, brokerage…), a card's link to `accounts`, balances (current, available, limit, as Plaid reports them: a card's balance is the positive amount owed), card statement details from Liabilities (last statement, minimum payment, due date, last payment) and an optional owner (`person_id`). Members can read it and set `person_id`. |
@@ -151,7 +152,9 @@ The empty page walks you through it:
    "+ New card type…" to create one. Upgrades and downgrades go on the card itself
    ("Change product") so the history stays on one account.
 3. In **Settings → Card types and credits**, add each card type's statement credits (amount
-   and how often it resets) to track them on the Credits tab.
+   and how often it resets) to track them on the Credits tab. A monthly credit worth more in
+   one month (Uber Cash: $35 in December) takes that month's amount in the select under it;
+   "Extra bank words" adds phrases the bank uses for the credit (see Credit suggestions).
 4. The example review rules match card types by short name (`biz plat`, `biz gold`, `cic`,
    `redcard`); the annual fee review works for any card with a fee. Turn off the ones you
    don't need in Settings.
@@ -290,13 +293,22 @@ looks as before):
   period and at most 2.5× its amount, shows under "From your bank" on Credits and in the drawer
   with Record (saves the use with `source = 'plaid'`, dated the posting) or Dismiss. Keywords
   come from a short alias list (Uber vs Uber One, airline, digital entertainment, Fine Hotels,
-  CLEAR, Walmart+…) or the credit's own name without generic words. Nothing is recorded
-  without a tap. Dismissals are remembered in that browser.
+  CLEAR, Walmart+…) or the credit's own name without generic words, plus any "Extra bank
+  words" set on the credit in Settings (added to those, never replacing them). Nothing is
+  recorded without a tap. Dismissals are shared by the household (`credit_dismissals`); a
+  browser's older list (localStorage) is moved there on its first load.
+  A posting in the first 14 days of a period whose credit was marked used by hand last period,
+  and not yet covered by what posted then, is last period's (it confirms that use and isn't
+  suggested). If last period wasn't used at all, it's suggested for the current period.
 - **Credit confirmations**: a credit checked off by hand on a linked card is checked against
   the statement credits the bank posted in that period (the same matching as suggestions).
   The credit's box shows whether the bank confirmed it (and how much it credited), is still
   waiting (marked under 10 days ago), or never posted; a credit that never posted shows in
-  To do ("CHECK") until it posts or is dismissed.
+  To do ("CHECK") until it posts or is dismissed. The previous period is checked too for 14
+  days after it ends, so a credit marked used on Nov 30 and credited Dec 2 is confirmed (and a
+  missing one stays in To do until Dec 14). A use without a date (from the sheet import)
+  counts as marked on the period's first day; undated imported uses never become To do checks
+  (the sheet only said "used", so the grid shows the bank's answer and nothing more).
 - **Annual fees**: the latest "ANNUAL FEE"/"MEMBERSHIP FEE" charge in the last ~13 months
   (and a matching refund) in the drawer and on the keep-or-close review ("fee posted Oct 3:
   $695").

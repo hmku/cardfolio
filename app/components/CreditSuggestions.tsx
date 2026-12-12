@@ -31,7 +31,7 @@ export function CreditSuggestions({ portfolio, suggestions, onAccept, onDismiss,
       <ul className="suggestion-list">
         {shown.map((suggestion) => {
           const { credit, transaction, holding } = suggestion;
-          const partial = suggestion.recordCents < credit.amountCents;
+          const partial = suggestion.recordCents < suggestion.amountCents;
           // Several rows can share a credit, so the buttons name the card (or, in a drawer, the date).
           const target = `${credit.name} ${showCard ? `on ${holdingName(portfolio, holding)}` : `from ${shortDate(transaction.date)}`}`;
           return (
@@ -40,7 +40,7 @@ export function CreditSuggestions({ portfolio, suggestions, onAccept, onDismiss,
                 <strong>{credit.name}{showCard ? ` on ${holdingName(portfolio, holding)}` : ""}</strong>
                 <small>
                   {money(transaction.amountCents)} &ldquo;{transaction.merchantName && !transaction.name.toLowerCase().includes(transaction.merchantName.toLowerCase()) ? `${transaction.merchantName} · ` : ""}{transaction.name}&rdquo; {shortDate(transaction.date)}
-                  {" · "}{partial ? `records ${money(suggestion.recordCents)} of ${money(credit.amountCents)}` : `marks ${suggestion.period.label} used`}
+                  {" · "}{partial ? `records ${money(suggestion.recordCents)} of ${money(suggestion.amountCents)}` : `marks ${suggestion.period.label} used`}
                   {suggestion.maybeRefund && " · could be a refund"}
                 </small>
               </span>

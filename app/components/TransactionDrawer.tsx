@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { ruleForMerchant } from "../lib/core/finance";
 import type { Portfolio } from "../lib/core/model";
 import {
   applyRuleToExisting, saveCategoryRule, updateTransaction,
@@ -43,8 +44,7 @@ export function TransactionDrawer({ context, portfolio, transaction, categories,
   const merchant = transaction.merchantName || transaction.name;
   const field = transaction.merchantName ? "merchant" as const : "name" as const;
   const category = transaction.categoryId === null ? null : categories.find((item) => item.id === transaction.categoryId) ?? null;
-  const existingRule = rules.find((rule) => rule.matchText.trim().toLowerCase() === merchant.trim().toLowerCase() && rule.matchField === field
-    && (rule.plaidAccountId === null || rule.plaidAccountId === transaction.plaidAccountId));
+  const existingRule = ruleForMerchant(rules, merchant, field, transaction.plaidAccountId);
 
   function save(patch: TransactionPatch, { block = true } = {}) {
     if (block) setBlocking((count) => count + 1);

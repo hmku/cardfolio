@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FEE_LOOKBACK_DAYS, type CardPlaidData, type CardTransaction, type LinkedCard } from "./core/card-plaid.ts";
 import { addDays, isoDate, parseDate } from "./core/dates.ts";
-import { transactionOrFilter, transactionsForRule, type CategoryKind, type CategorySource, type RuleField, type StoredRuleTarget } from "./core/finance.ts";
+import { isDebtType, manualNetWorthCents, transactionOrFilter, transactionsForRule, type CategoryKind, type CategorySource, type RuleField, type StoredRuleTarget } from "./core/finance.ts";
+import type { ManualKind } from "./core/investments.ts";
 
 /**
  * Browser data layer for the finance pages (Transactions, Cash flow, Investments, Accounts).
@@ -17,6 +18,7 @@ type Row = Record<string, unknown>;
 const num = (value: unknown) => Number(value);
 const numOrNull = (value: unknown) => (value === null || value === undefined ? null : Number(value));
 const text = (value: unknown) => (value === null || value === undefined ? null : String(value));
+const boolOrNull = (value: unknown) => (value === null || value === undefined ? null : Boolean(value));
 
 function check<T>(result: { data: T; error: { message: string } | null }, what: string): T {
   if (result.error) throw new Error(`Couldn't ${what}: ${result.error.message}`);
@@ -86,8 +88,14 @@ export async function saveCategory(context: FinanceContext, id: number | null, d
   return toCategory(check(await query.select("*").single(), id === null ? "add the category" : "save the category") as Row);
 }
 
-/** Deletes a category; its transactions become uncategorized and its rules are deleted. */
+/**
+ * Deletes a category; its rules are deleted and its transactions become uncategorized. They
+ * aren't marked as categorized by hand (nobody picked "Uncategorized"), so rules and later syncs
+ * can categorize them again.
+ */
 export async function deleteCategory(context: FinanceContext, id: number) {
+  // The foreign key only clears category_id; a "manual" source left behind would shut out rules for good.
+  check(await context.db.from("transactions").update({ category_source: null }).eq("household_id", context.householdId).eq("category_id", id), "delete the category");
   check(await context.db.from("categories").delete().eq("household_id", context.householdId).eq("id", id), "delete the category");
 }
 
@@ -111,7 +119,7 @@ const toRule = (row: Row): CategoryRule => ({
   matchField: row.match_field as RuleField,
   plaidAccountId: numOrNull(row.plaid_account_id),
   categoryId: num(row.category_id),
-  setExcluded: row.set_excluded === null || row.set_excluded === undefined ? null : Boolean(row.set_excluded),
+  setExcluded: boolOrNull(row.set_excluded),
 });
 
 export async function loadCategoryRules(context: FinanceContext): Promise<CategoryRule[]> {
@@ -171,10 +179,7 @@ export async function applyRuleToExisting(context: FinanceContext, rule: Categor
     });
   }
   const ids = transactionsForRule(rule, rules, [...candidates.values()]);
-  const values = { category_id: rule.categoryId, category_source: "rule", ...(rule.setExcluded !== null && { excluded: rule.setExcluded }) };
-  for (let index = 0; index < ids.length; index += 200) {
-    check(await context.db.from("transactions").update(values).eq("household_id", context.householdId).in("id", ids.slice(index, index + 200)), "apply the rule");
-  }
+  await updateTransactionRows(context, ids, { category_id: rule.categoryId, category_source: "rule", ...(rule.setExcluded !== null && { excluded: rule.setExcluded }) }, "apply the rule");
   return ids.length;
 }
 
@@ -239,14 +244,15 @@ export type BankAccount = {
 };
 
 /** True for accounts whose balance is owed (counts negative in net worth). */
-export const isDebt = (account: Pick<BankAccount, "type">) => account.type === "credit" || account.type === "loan";
+export const isDebt = (account: Pick<BankAccount, "type">) => isDebtType(account.type);
 
-export async function loadBankAccounts(context: FinanceContext): Promise<BankAccount[]> {
-  const [rows, logins] = await Promise.all([
+/** The household's bank accounts, named after their logins (`logins`, when already loaded, saves loading them again). */
+export async function loadBankAccounts(context: FinanceContext, logins?: Promise<BankLogin[]>): Promise<BankAccount[]> {
+  const [rows, loginList] = await Promise.all([
     context.db.from("plaid_accounts").select("*").eq("household_id", context.householdId).order("name"),
-    loadBankLogins(context),
+    logins ?? loadBankLogins(context),
   ]);
-  const institution = new Map(logins.map((login) => [login.id, login.institutionName]));
+  const institution = new Map(loginList.map((login) => [login.id, login.institutionName]));
   return (check(rows, "load bank accounts") || []).map((row: Row) => ({
     id: num(row.id),
     itemId: num(row.item_id),
@@ -270,7 +276,7 @@ export async function loadBankAccounts(context: FinanceContext): Promise<BankAcc
       nextDueDate: text(row.next_payment_due_date),
       lastPaymentCents: numOrNull(row.last_payment_cents),
       lastPaymentDate: text(row.last_payment_date),
-      overdue: row.is_overdue === null || row.is_overdue === undefined ? null : Boolean(row.is_overdue),
+      overdue: boolOrNull(row.is_overdue),
       updatedAt: text(row.liabilities_updated_at),
     },
   }));
@@ -400,8 +406,13 @@ export async function updateTransaction(context: FinanceContext, id: number, pat
 
 /** The same change on many transactions (bulk recategorize, mark reviewed). */
 export async function updateTransactions(context: FinanceContext, ids: number[], patch: TransactionPatch) {
+  await updateTransactionRows(context, ids, patchValues(patch), "save the transactions");
+}
+
+/** Writes the same columns to these transactions, 200 ids per request (they go in the URL). */
+async function updateTransactionRows(context: FinanceContext, ids: number[], values: Row, what: string) {
   for (let index = 0; index < ids.length; index += 200) {
-    check(await context.db.from("transactions").update(patchValues(patch)).eq("household_id", context.householdId).in("id", ids.slice(index, index + 200)), "save the transactions");
+    check(await context.db.from("transactions").update(values).eq("household_id", context.householdId).in("id", ids.slice(index, index + 200)), what);
   }
 }
 
@@ -437,7 +448,7 @@ const toSecurity = (row: Row): Security => ({
   name: text(row.name),
   tickerSymbol: text(row.ticker_symbol),
   type: text(row.type),
-  isCashEquivalent: row.is_cash_equivalent === null || row.is_cash_equivalent === undefined ? null : Boolean(row.is_cash_equivalent),
+  isCashEquivalent: boolOrNull(row.is_cash_equivalent),
   closePrice: numOrNull(row.close_price),
   closePriceAsOf: text(row.close_price_as_of),
   currency: text(row.currency),
@@ -490,13 +501,11 @@ export type InvestmentTransaction = {
  * Investment activity newest first (date, then id). Page with `before`, the last row already loaded
  * (keyset, like transactions), so a sync adding rows between pages doesn't skip or repeat any.
  */
-export async function loadInvestmentTransactions(context: FinanceContext, options: { from?: string; plaidAccountId?: number; limit?: number; before?: { date: string; id: number } } = {}): Promise<InvestmentTransaction[]> {
+export async function loadInvestmentTransactions(context: FinanceContext, options: { limit?: number; before?: { date: string; id: number } } = {}): Promise<InvestmentTransaction[]> {
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 1000);
   let request = context.db.from("investment_transactions").select("*").eq("household_id", context.householdId);
   const orFilter = transactionOrFilter(undefined, options.before);
   if (orFilter) request = request.or(orFilter);
-  if (options.from) request = request.gte("date", options.from);
-  if (options.plaidAccountId) request = request.eq("plaid_account_id", options.plaidAccountId);
   const rows = check(await request.order("date", { ascending: false }).order("id", { ascending: false }).range(0, limit - 1), "load investment transactions") || [];
   return rows.map((row: Row) => ({
     id: num(row.id),
@@ -516,7 +525,7 @@ export async function loadInvestmentTransactions(context: FinanceContext, option
 
 // ---------- manual accounts and net worth ----------
 
-export type ManualAccountKind = "cash" | "investment" | "private_investment" | "retirement" | "real_estate" | "vehicle" | "crypto" | "loan" | "other";
+export type ManualAccountKind = ManualKind;
 
 export const MANUAL_ACCOUNT_KINDS: { value: ManualAccountKind; label: string }[] = [
   { value: "cash", label: "Cash" },
@@ -593,7 +602,7 @@ export async function saveManualAccount(context: FinanceContext, id: number | nu
       date: today,
       plaid_account_id: null,
       manual_account_id: account.id,
-      balance_cents: account.liability ? -account.balanceCents || 0 : account.balanceCents,
+      balance_cents: manualNetWorthCents(account),
       currency: account.currency,
     }, { onConflict: "plaid_account_id,manual_account_id,date" }), "record the balance");
   }
@@ -653,7 +662,9 @@ const toCardTransaction = (row: Row): CardTransaction => ({
  * YYYY-MM-DD bounds). Works with the service-role client too (the reminder cron).
  */
 export async function loadCardPlaidData(context: FinanceContext, options: { today: string; bonusWindows?: { accountId: number; from: string; to: string }[] }): Promise<CardPlaidData> {
-  const [accounts, logins] = await Promise.all([loadBankAccounts(context), loadBankLogins(context).catch(() => [] as BankLogin[])]);
+  // The cards work without their logins (only whether their history is complete is then unknown).
+  const loginList = loadBankLogins(context).catch(() => [] as BankLogin[]);
+  const [accounts, logins] = await Promise.all([loadBankAccounts(context, loginList), loginList]);
   const status = new Map(logins.map((login) => [login.id, login.transactionsStatus]));
   const linked = accounts.filter((account) => account.type === "credit" && account.cardAccountId !== null);
   if (!linked.length) return { cards: [], transactions: [] };

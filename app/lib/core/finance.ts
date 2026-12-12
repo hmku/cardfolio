@@ -71,6 +71,18 @@ export function matchRule(target: RuleTarget, rules: RuleLike[]) {
   return matching[0] ?? null;
 }
 
+/**
+ * The rule the transaction drawer's "Always categorize …" would add or replace: one matching the
+ * transaction's merchant (or description) exactly, on the same field, for any account or this one.
+ * An account-specific rule comes first, as it wins in matchRule.
+ */
+export function ruleForMerchant<R extends RuleLike>(rules: readonly R[], text: string, field: RuleField, plaidAccountId: number): R | null {
+  const wanted = text.trim().toLowerCase();
+  const matching = rules.filter((rule) => rule.matchField === field && rule.matchText.trim().toLowerCase() === wanted
+    && (rule.plaidAccountId === null || rule.plaidAccountId === plaidAccountId));
+  return matching.find((rule) => rule.plaidAccountId !== null) ?? matching[0] ?? null;
+}
+
 export type StoredRuleTarget = RuleTarget & { id: number; categoryId: number | null; categorySource: CategorySource | null; excluded: boolean };
 
 /**
@@ -225,11 +237,19 @@ export function planTransactionWrites(input: {
 
 // ---------- balances and net worth ----------
 
-const DEBT_TYPES = new Set(["credit", "loan"]);
+/** Whether a Plaid account type is a debt (cards, loans): its balance is owed and counts negative in net worth. */
+export function isDebtType(type: string | null | undefined) {
+  return type === "credit" || type === "loan";
+}
 
 /** An account's contribution to net worth: Plaid reports debts (cards, loans) as positive amounts owed. */
 export function netWorthCents(type: string | null | undefined, balanceCents: number) {
-  return DEBT_TYPES.has(String(type)) ? -balanceCents || 0 : balanceCents;
+  return isDebtType(type) ? -balanceCents || 0 : balanceCents;
+}
+
+/** A manual account's contribution to net worth: its balance, negative when it's a debt. */
+export function manualNetWorthCents(account: { liability: boolean; balanceCents: number }) {
+  return account.liability ? -account.balanceCents || 0 : account.balanceCents;
 }
 
 export type PlaidBalances = { current?: number | null; available?: number | null; limit?: number | null; iso_currency_code?: string | null; unofficial_currency_code?: string | null };
@@ -273,7 +293,7 @@ export function snapshotRows(input: {
   }
   for (const account of input.manualAccounts) {
     if (account.archived) continue;
-    rows.push({ household_id: input.householdId, date: input.date, plaid_account_id: null, manual_account_id: account.id, balance_cents: account.liability ? -account.balanceCents || 0 : account.balanceCents, currency: account.currency });
+    rows.push({ household_id: input.householdId, date: input.date, plaid_account_id: null, manual_account_id: account.id, balance_cents: manualNetWorthCents(account), currency: account.currency });
   }
   return rows;
 }
@@ -582,6 +602,14 @@ export type CashFlowBreakdown = {
   merchants: MerchantSpend[];
 };
 
+/** The category holding the most of `totals` (null = uncategorized, or nothing positive). */
+function largestCategory(totals: Map<number | null, number>) {
+  let best: number | null = null;
+  let most = -Infinity;
+  for (const [categoryId, cents] of totals) if (cents > most) { best = categoryId; most = cents; }
+  return best;
+}
+
 function shares(totals: Map<number | null, number>): CashFlowShare[] {
   const rows = [...totals].filter(([, cents]) => cents > 0).map(([categoryId, cents]) => ({ categoryId, cents, share: 0 }));
   const total = rows.reduce((sum, row) => sum + row.cents, 0);
@@ -633,7 +661,7 @@ export function cashFlowBreakdown(transactions: (CashFlowTransaction & { merchan
     reversalCents: leftOut(income),
     merchants: [...merchants.values()].filter((row) => row.cents > 0)
       .sort((left, right) => right.cents - left.cents || left.merchant.localeCompare(right.merchant)).slice(0, merchantLimit)
-      .map(({ byCategory, ...row }) => ({ ...row, categoryId: [...byCategory].reduce((best, entry) => (entry[1] > best[1] ? entry : best), [null, -Infinity] as [number | null, number])[0] })),
+      .map(({ byCategory, ...row }) => ({ ...row, categoryId: largestCategory(byCategory) })),
   };
 }
 
@@ -745,7 +773,9 @@ export function cashFlowPeriodRanges(period: string, today: string): { range: Da
   const monthEnded = today === monthBounds(thisMonth).to;
   if (period === "12m") {
     const months = recentMonths(today, 24);
-    return { range: { from: `${months[12]}-01`, to: today }, previousRange: { from: `${months[0]}-01`, to: monthsBefore(today, 12) }, previousMonth: null, months: 12, partial: !monthEnded };
+    // Once this month is over, compare with 12 whole months (to Feb 29, where Feb 28 a year on is a month end).
+    const previousEnd = monthEnded ? monthBounds(months[11]).to : monthsBefore(today, 12);
+    return { range: { from: `${months[12]}-01`, to: today }, previousRange: { from: `${months[0]}-01`, to: previousEnd }, previousMonth: null, months: 12, partial: !monthEnded };
   }
   const previousMonth = recentMonths(`${period}-01`, 2)[0];
   const previousRange = monthBounds(previousMonth);

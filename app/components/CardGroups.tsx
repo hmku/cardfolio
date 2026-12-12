@@ -22,7 +22,7 @@ type GroupProps = Handlers & {
   /** Closed cards and earlier products (before an upgrade or downgrade) are hidden unless set. */
   showClosed: boolean;
   onShowClosed: (show: boolean) => void;
-  /** Bank details for linked cards: status tags and cells with a suggested credit use. */
+  /** Bank details for linked cards: status tags, cells with a suggested credit use, and bank checks of credits marked used. */
   plaid?: CardPlaidView | null;
 };
 
@@ -113,7 +113,8 @@ export function CardGroups(props: GroupProps) {
                           return (
                             <td key={credit.id} className="credit">
                               <CreditCell credit={credit} state={state} due={creditIsDue(credit, state)} label={`${credit.name} on ${holdingName(portfolio, holding)}`}
-                                onToggle={() => props.onToggle({ credit, holding })} onMenu={(anchor) => props.onMenu({ credit, holding }, anchor)} suggested={suggested.has(`${credit.id}:${holding.id}`)} />
+                                onToggle={() => props.onToggle({ credit, holding })} onMenu={(anchor) => props.onMenu({ credit, holding }, anchor)} suggested={suggested.has(`${credit.id}:${holding.id}`)}
+                                confirmation={plaid?.confirmations.get(`${credit.id}:${holding.id}`)} />
                             </td>
                           );
                         })}

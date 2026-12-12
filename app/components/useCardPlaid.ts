@@ -22,7 +22,8 @@ function readHandled(): string[] {
  * Plaid details for the Cards and Credits tabs: balances, payments due, bonus spend, fee
  * postings and suggested credit uses for linked cards. Null until loaded, and stays null if
  * Plaid isn't set up (missing tables, no access): the pages then look as they did before.
- * Dismissed and accepted suggestions are remembered in this browser.
+ * Dismissed and accepted suggestions, and dismissed "credit hasn't posted" checks, are
+ * remembered in this browser.
  */
 export function useCardPlaid(context: FinanceContext | null, portfolio: Portfolio | null, today: Date) {
   const [data, setData] = useState<CardPlaidData | null>(null);
@@ -75,9 +76,11 @@ export function useCardPlaid(context: FinanceContext | null, portfolio: Portfoli
   /** Reloads the bank details now, e.g. after linking a card or syncing in Settings. */
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
 
+  const handledSet = useMemo(() => new Set(handled), [handled]);
   const view = useMemo<CardPlaidView | null>(
-    () => (data && portfolio && data.cards.length ? summarizeCardPlaid(portfolio, data, today, new Set(handled)) : null),
-    [data, portfolio, today, handled],
+    () => (data && portfolio && data.cards.length ? summarizeCardPlaid(portfolio, data, today, handledSet) : null),
+    [data, portfolio, today, handledSet],
   );
-  return { view, remember, forget, refresh };
+  /** Keys dismissed or accepted in this browser: suggestions and credit checks. */
+  return { view, handled: handledSet, remember, forget, refresh };
 }

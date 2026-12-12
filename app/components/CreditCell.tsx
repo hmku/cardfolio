@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { CreditConfirmation } from "../lib/core/card-plaid";
 import type { CreditState } from "../lib/core/credits";
 import type { Credit, Holding } from "../lib/core/model";
 import { useDialogFocus } from "./useDialogFocus";
@@ -20,10 +21,35 @@ type CellProps = {
   onMenu: (anchor: DOMRect) => void;
   /** A linked card's transactions show a matching statement credit waiting to be confirmed. */
   suggested?: boolean;
+  /** For a linked card's credit marked used by hand: whether the bank posted the statement credit. */
+  confirmation?: CreditConfirmation;
 };
 
+/** The latest statement credit posted for a confirmation, or null. */
+const latestPosting = (confirmation: CreditConfirmation) => confirmation.postings.map((posting) => posting.date).sort().at(-1) ?? null;
+
+/** How a credit's bank check reads in a sentence, e.g. "your bank posted the credit ($150 on Dec 7)". */
+export function confirmationNote(confirmation: CreditConfirmation) {
+  const { status, postedCents, recordedCents, markedOn } = confirmation;
+  if (status === "confirmed") {
+    const date = latestPosting(confirmation);
+    return `your bank posted the credit (${money(postedCents)}${date ? ` on ${shortDate(date)}` : ""})${postedCents !== recordedCents ? ` (you recorded ${money(recordedCents)})` : ""}`;
+  }
+  if (status === "waiting") return `waiting for the statement credit${markedOn ? ` (marked ${shortDate(markedOn)})` : ""}`;
+  return `no matching statement credit on your bank feed ${markedOn ? `since ${shortDate(markedOn)}` : `this ${confirmation.period.label}`}`;
+}
+
+/** A shorter form for lists: "bank posted $150 Dec 7", "waiting for the bank", "not posted by the bank". */
+export function confirmationShort(confirmation: CreditConfirmation) {
+  if (confirmation.status === "confirmed") {
+    const date = latestPosting(confirmation);
+    return `bank posted ${money(confirmation.postedCents)}${date ? ` ${shortDate(date)}` : ""}`;
+  }
+  return confirmation.status === "waiting" ? "waiting for the bank" : "not posted by the bank";
+}
+
 /** One credit on one card. Tap toggles used; press-and-hold or right-click opens more options. */
-export function CreditCell({ credit, state, due, label, onToggle, onMenu, suggested }: CellProps) {
+export function CreditCell({ credit, state, due, label, onToggle, onMenu, suggested, confirmation }: CellProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -51,7 +77,9 @@ export function CreditCell({ credit, state, due, label, onToggle, onMenu, sugges
   if (due) className += " due";
   if (suggested) className += " suggested";
 
-  let title = `${label}: ${description}${suggested ? " · your bank shows a matching credit (see From your bank)" : ""}`;
+  // Only used or partly used cells carry the bank check (the state could change before the bank data reloads).
+  const check = confirmation && (state.kind === "used" || state.kind === "partial") ? confirmation : undefined;
+  let title = `${label}: ${description}${suggested ? " · your bank shows a matching credit (see From your bank)" : ""}${check ? ` · ${confirmationNote(check)}` : ""}`;
   if (state.kind !== "off") {
     title += state.period.label === "Card year" ? ` · card year ends ${fullDate(state.period.end)}` : ` · ${state.period.label} ends ${shortDate(state.period.end)}`;
     const last = state.uses[state.uses.length - 1];
@@ -83,6 +111,7 @@ export function CreditCell({ credit, state, due, label, onToggle, onMenu, sugges
       }}
     >
       {content}
+      {check && <span className={`bank-mark ${check.status}`} aria-hidden="true" />}
     </button>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { creditIsDue, creditState, eligibleHoldings } from "../lib/core/credits";
-import type { CardPlaidSummary, CreditSuggestion } from "../lib/core/card-plaid";
+import type { CardPlaidSummary, CreditConfirmation, CreditSuggestion } from "../lib/core/card-plaid";
 import { daysBetween, isoDate } from "../lib/core/dates";
 import { bonusHistoryWarning, bonusProgressText, feePostingText } from "../lib/presentation/card-plaid";
 import { CreditSuggestions } from "./CreditSuggestions";
@@ -10,7 +10,7 @@ import { holdingName, isLast4, LAST4_ERROR, nextHoldingNumber, personCode, short
 import { OPENED_VIA_LABELS } from "../lib/presentation/labels";
 import type { AccountDraft, ProductDraft } from "../lib/data";
 import type { CellTarget } from "./CreditCell";
-import { CreditCell } from "./CreditCell";
+import { confirmationShort, CreditCell } from "./CreditCell";
 import { ConfirmButton, Drawer } from "./ui";
 import { fullDate, inDays, money, shortDate, toCents, toDollarsInput } from "../lib/presentation/format";
 import { errorText } from "../lib/api";
@@ -34,6 +34,8 @@ type Props = {
   plaid?: CardPlaidSummary | null;
   onAcceptSuggestion?: (suggestion: CreditSuggestion) => void;
   onDismissSuggestion?: (suggestion: CreditSuggestion) => void;
+  /** Bank checks of credits marked used by hand on linked cards (`${creditId}:${holdingId}`). */
+  confirmations?: Map<string, CreditConfirmation> | null;
 };
 
 /** Balances, statement, payments, bonus spend and fee postings from Plaid, plus suggested credit uses. */
@@ -401,6 +403,8 @@ export function AccountDrawer(props: Props) {
           <div className="inline-credits">
             {credits.map((credit) => {
               const state = creditState(portfolio, credit, current, today);
+              const found = props.confirmations?.get(`${credit.id}:${current.id}`);
+              const confirmation = found && (state.kind === "used" || state.kind === "partial") ? found : undefined;
               const status = state.kind === "off" ? "Not enrolled"
                 : state.kind === "used" && state.auto ? "Always used"
                 : state.kind === "used" ? `Used${state.uses.at(-1)?.recordedBy ? ` · marked by ${state.uses.at(-1)?.recordedBy}` : ""}`
@@ -409,9 +413,10 @@ export function AccountDrawer(props: Props) {
                 <div key={credit.id} className="inline-credit">
                   <CreditCell credit={credit} state={state} due={creditIsDue(credit, state)} label={credit.name}
                     onToggle={() => props.onToggle({ credit, holding: current })} onMenu={(anchor) => props.onMenu({ credit, holding: current }, anchor)}
-                    suggested={props.plaid?.suggestions.some((suggestion) => suggestion.credit.id === credit.id && suggestion.holding.id === current.id)} />
+                    suggested={props.plaid?.suggestions.some((suggestion) => suggestion.credit.id === credit.id && suggestion.holding.id === current.id)}
+                    confirmation={confirmation} />
                   <span className="grow">{credit.name} · {money(credit.amountCents)}
-                    <small>{status}{state.kind !== "off" && ` · ${state.period.label} ends ${shortDate(state.period.end)}`}</small>
+                    <small>{status}{confirmation && <span className={`bank-check ${confirmation.status}`}> · {confirmationShort(confirmation)}</span>}{state.kind !== "off" && ` · ${state.period.label} ends ${shortDate(state.period.end)}`}</small>
                   </span>
                 </div>
               );

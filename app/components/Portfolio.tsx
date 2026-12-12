@@ -14,7 +14,7 @@ import { DueList } from "./DueList";
 import { CardList } from "./CardList";
 import { CreditSuggestions } from "./CreditSuggestions";
 import { useCardPlaid } from "./useCardPlaid";
-import type { CreditSuggestion } from "../lib/core/card-plaid";
+import type { CreditConfirmation, CreditSuggestion } from "../lib/core/card-plaid";
 import { CreditMenu, type CellTarget } from "./CreditCell";
 import { SettingsDrawer, type Membership } from "./SettingsDrawer";
 import { GettingStarted } from "./GettingStarted";
@@ -256,6 +256,12 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
   const cardPlaid = useCardPlaid(financeContext, portfolio, today);
   const plaid = cardPlaid.view;
   const due = useMemo(() => (portfolio ? dueItems(portfolio, today, include, plaid?.payments) : []), [portfolio, today, include, plaid]);
+  // Credits marked used by hand whose statement credit never showed up on the linked card.
+  const handledChecks = cardPlaid.handled;
+  const checks = useMemo(() => (portfolio && plaid ? [...plaid.confirmations.values()].filter((confirmation) => {
+    const account = portfolio.account(confirmation.holding.accountId);
+    return confirmation.status === "missing" && !handledChecks.has(confirmation.key) && !!account && include(account);
+  }) : []), [portfolio, plaid, include, handledChecks]);
 
   /** Records a suggested credit use from a bank transaction, after a person taps Record. */
   function acceptSuggestion(suggestion: CreditSuggestion) {
@@ -281,6 +287,11 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
         setUse({ credit, holding }, previous, "Restored");
       },
     }).then((ok) => { if (!ok) cardPlaid.forget(key); });
+  }
+
+  function dismissCheck(confirmation: CreditConfirmation) {
+    cardPlaid.remember(confirmation.key);
+    notify(`Dismissed ${confirmation.credit.name}${portfolio ? ` on ${holdingName(portfolio, confirmation.holding)}` : ""}`, () => cardPlaid.forget(confirmation.key));
   }
 
   function dismissSuggestion(suggestion: CreditSuggestion) {
@@ -386,7 +397,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
         })}
       </section>
 
-      <DueList portfolio={portfolio} items={due} plaid={plaid} onOpenAccount={groupProps.onOpenAccount} onOpenCredits={(product) => {
+      <DueList portfolio={portfolio} items={due} plaid={plaid} checks={checks} onDismissCheck={dismissCheck} onOpenAccount={groupProps.onOpenAccount} onOpenCredits={(product) => {
         updatePrefs({ view: "credits", collapsed: { ...prefs.collapsed, [`product-${product.id}`]: false } });
         requestAnimationFrame(() => document.getElementById(groupId(product.slug))?.scrollIntoView({ behavior: "smooth", block: "start" }));
       }} />
@@ -420,6 +431,8 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
               <span><span className="cell" />Not used</span>
               <span><span className="cell off">–</span>Not enrolled</span>
               {plaid && plaid.suggestions.length > 0 && <span><span className="cell suggested" />Bank shows a credit</span>}
+              {plaid && [...plaid.confirmations.values()].some((confirmation) => confirmation.status === "confirmed") && <span><span className="cell used"><CheckIcon /><span className="bank-mark confirmed" /></span>Bank posted it</span>}
+              {plaid && [...plaid.confirmations.values()].some((confirmation) => confirmation.status === "missing") && <span><span className="cell used"><CheckIcon /><span className="bank-mark missing" /></span>Not posted by the bank</span>}
               {portfolio.credits.some((credit) => credit.mode === "auto") && <span><span className="cell used auto"><CheckIcon /></span>Always used</span>}
               <span>Tap a box to mark it used. Press and hold (or right-click) for a partial amount or to mark it not enrolled.</span>
             </div>
@@ -456,6 +469,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
           plaid={selectedAccount ? plaid?.byAccount.get(selectedAccount.id) : null}
           onAcceptSuggestion={acceptSuggestion}
           onDismissSuggestion={dismissSuggestion}
+          confirmations={plaid?.confirmations}
         />
       )}
 

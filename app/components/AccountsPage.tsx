@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { daysBetween, isoDate, parseDate } from "../lib/core/dates";
-import { netWorthCents } from "../lib/core/finance";
+import { manualNetWorthCents, netWorthCents } from "../lib/core/finance";
 import {
   ACCOUNT_GROUPS, balanceSeries, manualAccountGroup, periodChange, plaidAccountGroup, rangeStart, seriesFrom, snapshotKey, snapshotLoadStart, withLiveEnd,
   type AccountGroup, type Range, type SeriesPoint,
@@ -43,7 +43,7 @@ function toRows(portfolio: Portfolio, bank: BankAccount[], manual: ManualAccount
       const balance = bankBalanceCents(account);
       return { key: `p${account.id}`, group: plaidAccountGroup(account.type, account.subtype), name: bankAccountLabel(account, portfolio), ownerId: bankAccountOwner(portfolio, account), balanceCents: balance === null ? null : netWorthCents(account.type, balance), plaid: account };
     }),
-    ...manual.map((account) => ({ key: `m${account.id}`, group: manualAccountGroup(account.kind), name: account.name, ownerId: account.personId, balanceCents: account.liability ? -account.balanceCents || 0 : account.balanceCents, manual: account })),
+    ...manual.map((account) => ({ key: `m${account.id}`, group: manualAccountGroup(account.kind), name: account.name, ownerId: account.personId, balanceCents: manualNetWorthCents(account), manual: account })),
   ];
 }
 
@@ -52,7 +52,8 @@ export function AccountsPage({ context, portfolio, notify, onOpenSettings, onSho
   const today = isoDate(new Date());
   const [range, setRange] = useState<Range>("3M");
   const load = useCallback(async () => {
-    const [bank, logins, manual] = await Promise.all([loadBankAccounts(context), loadBankLogins(context), loadManualAccounts(context)]);
+    const loginList = loadBankLogins(context);
+    const [bank, logins, manual] = await Promise.all([loadBankAccounts(context, loginList), loginList, loadManualAccounts(context)]);
     return { bank, logins, manual };
   }, [context]);
   const { data, error: accountsError, reload: reloadAccounts } = useFinanceLoad(load);
@@ -271,7 +272,7 @@ function BankAccountDrawer({ row, account, login, portfolio, context, onOwner, o
       </div>
       <div className="fieldset">
         <h3>{debt ? "Balance owed over time" : "Balance over time"}</h3>
-        <LineChart points={history} label={debt ? "Balance owed" : "Balance"} height={160} emptyText="History starts the day this account was connected; a point is added at every sync." />
+        <LineChart points={history} label={debt ? "Balance owed" : "Balance"} height={160} emptyText="History starts the day this account was connected; a point is added every day." />
       </div>
       <div className="fieldset">
         <h3>Owner</h3>

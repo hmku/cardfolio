@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { balanceColumns, hiddenLoginIds, nextItemStatus, type PlaidBalances } from "@/app/lib/core/finance";
 import { matchPlaidAccounts } from "@/app/lib/core/plaid";
-import type { HouseholdContext } from "./storage";
+import { positiveId, type HouseholdContext } from "./storage";
 
 /**
  * Plaid API calls and access-token storage. PLAID_ENV picks the server: "sandbox" (fake
@@ -210,7 +210,6 @@ export async function autoLinkItem(context: Pick<HouseholdContext, "db" | "house
   return matches.size;
 }
 
-
 /** Logins hidden from a member with hideInvestments (see hiddenLoginIds). Empty for everyone else. */
 export async function hiddenItemIds(context: Pick<HouseholdContext, "db" | "householdId" | "hideInvestments">) {
   if (!context.hideInvestments) return new Set<number>();
@@ -226,7 +225,9 @@ export async function assertItemVisible(context: Pick<HouseholdContext, "db" | "
 
 /** The household's item (with its decrypted access token), or a 404 (also when it's hidden from this member). */
 export async function loadItem(context: HouseholdContext, id: unknown) {
-  const { data, error } = await context.db.from("plaid_items").select("id, access_token_encrypted").eq("household_id", context.householdId).eq("id", Number(id)).maybeSingle();
+  const itemId = positiveId(id);
+  if (itemId === null) throw new Response("That bank connection wasn't found", { status: 404 });
+  const { data, error } = await context.db.from("plaid_items").select("id, access_token_encrypted").eq("household_id", context.householdId).eq("id", itemId).maybeSingle();
   if (error) throw error;
   if (!data) throw new Response("That bank connection wasn't found", { status: 404 });
   await assertItemVisible(context, data.id as number);

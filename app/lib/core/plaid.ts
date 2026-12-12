@@ -14,7 +14,7 @@ const NOISE = new Set([
   "mastercard", "signature", "world", "elite", "infinite",
 ]);
 
-export function cardNameTokens(name: string | null | undefined) {
+function cardNameTokens(name: string | null | undefined) {
   return new Set((name || "").toLowerCase().replace(/[®™]/g, "").split(/[^a-z0-9]+/).filter((word) => word && !NOISE.has(word)));
 }
 
@@ -85,4 +85,16 @@ export function matchPlaidAccounts(
   const matches = new Map<number, number>();
   for (const { id, card } of decided) if (card && counts.get(card.accountId) === 1) matches.set(id, card.accountId);
   return matches;
+}
+
+const INVESTMENT_PRODUCTS = new Set(["holdings", "investment_transactions"]);
+
+/**
+ * A sync result as a member with hideInvestments sees it: without the holdings and investment
+ * transaction counts or product statuses. Anything else (an error result) is returned as is.
+ */
+export function hideInvestmentCounts<T extends object>(result: T): T {
+  if (!("products" in result) || !result.products || typeof result.products !== "object") return result;
+  const products = Object.fromEntries(Object.entries(result.products).filter(([product]) => !INVESTMENT_PRODUCTS.has(product)));
+  return { ...result, products, ...("holdings" in result ? { holdings: 0 } : {}), ...("investmentTransactions" in result ? { investmentTransactions: 0 } : {}) };
 }

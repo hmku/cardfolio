@@ -1,4 +1,4 @@
-import { errorResponse, requireHousehold } from "@/db/storage";
+import { errorResponse, positiveId, readJson, requireHousehold } from "@/db/storage";
 
 export const runtime = "nodejs";
 
@@ -6,8 +6,11 @@ export const runtime = "nodejs";
 export async function PATCH(request: Request) {
   try {
     const context = await requireHousehold(request);
-    const { id, accountId } = await request.json() as { id?: number; accountId?: number | null };
+    const body = await readJson<{ id?: unknown; accountId?: unknown }>(request);
+    const id = positiveId(body.id);
     if (!id) throw new Response("Missing the bank account", { status: 400 });
+    const accountId = body.accountId ? positiveId(body.accountId) : null;
+    if (body.accountId && !accountId) throw new Response("That card wasn't found", { status: 404 });
     if (accountId) {
       const { data, error } = await context.db.from("accounts").select("id").eq("household_id", context.householdId).eq("id", accountId).maybeSingle();
       if (error) throw error;

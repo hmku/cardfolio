@@ -72,6 +72,6 @@ export function exportTables(portfolio: Portfolio, today: Date): ExportTables {
 export function toCsv(rows: (string | number)[][]) {
   return rows.map((row) => row.map((cell) => {
     const value = String(cell ?? "");
-    return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+    return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
   }).join(",")).join("\n");
 }

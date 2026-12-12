@@ -1,7 +1,8 @@
 import { planLoginConnect, syncProductsOf } from "@/app/lib/core/finance";
+import { hideInvestmentCounts } from "@/app/lib/core/plaid";
 import { assertItemVisible, autoLinkItem, encryptToken, exchangePublicToken, getAccounts, hiddenItemIds, loadItem, noteItemError, PlaidApiError, removeItem, syncItemAccounts, type PlaidAccount } from "@/db/plaid";
 import { syncItem, type ItemSyncResult } from "@/db/plaid-sync";
-import { errorResponse, requireHousehold, type HouseholdContext } from "@/db/storage";
+import { errorMessage, errorResponse, positiveId, readJson, requireHousehold, type HouseholdContext } from "@/db/storage";
 
 export const runtime = "nodejs";
 // Connecting runs a first sync (up to two years of transactions, holdings); Plaid may still be
@@ -16,9 +17,10 @@ export const maxDuration = 300;
  */
 async function firstSync(context: HouseholdContext, itemId: number): Promise<ItemSyncResult | { ok: false; error: string }> {
   try {
-    return await syncItem(context, itemId, { products: ["transactions", "liabilities", "holdings"] });
+    const result = await syncItem(context, itemId, { products: ["transactions", "liabilities", "holdings"] });
+    return context.hideInvestments ? hideInvestmentCounts(result) : result;
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "Couldn't sync yet" };
+    return { ok: false, error: errorMessage(error, "Couldn't sync yet") };
   }
 }
 
@@ -27,7 +29,7 @@ type Body = { publicToken?: string; institution?: { id?: string; name?: string }
 /** The cardholder id if it belongs to this household, else null. */
 async function householdPerson(context: HouseholdContext, personId: unknown) {
   if (!personId) return null;
-  const { data, error } = await context.db.from("people").select("id").eq("household_id", context.householdId).eq("id", Number(personId)).maybeSingle();
+  const { data, error } = await context.db.from("people").select("id").eq("household_id", context.householdId).eq("id", positiveId(personId) ?? 0).maybeSingle();
   if (error) throw error;
   if (!data) throw new Response("That cardholder wasn't found", { status: 404 });
   return data.id as number;
@@ -84,43 +86,52 @@ async function shareLogin(context: HouseholdContext, newItemId: number, plan: { 
   }
 }
 
+/**
+ * Stores a login Plaid just created (the item row, and which accounts it shares with a stored
+ * connection of the same login). Throws a 409 for a login the household already has.
+ */
+async function storeLogin(context: HouseholdContext, body: Body, personId: number | null, accessToken: string, plaidItemId: string) {
+  const { accounts, item } = await getAccounts(accessToken);
+  const institutionId = item.institution_id || body.institution?.id || null;
+  const plan = await connectPlan(context, institutionId, accounts, item.products);
+  if (plan.kind === "duplicate") {
+    // Don't keep (and pay for) a second copy: every transaction would be counted twice.
+    // Don't point a member at a login that's hidden from them (or confirm it exists).
+    const hidden = (await hiddenItemIds(context)).has(plan.itemId);
+    throw new Response(hidden ? "This login is already connected in Cardfolio." : "This bank login is already connected; use Reconnect on it instead.", { status: 409 });
+  }
+  const { data, error } = await context.db.from("plaid_items").insert({
+    household_id: context.householdId,
+    plaid_item_id: plaidItemId,
+    access_token_encrypted: encryptToken(accessToken),
+    institution_id: institutionId,
+    institution_name: body.institution?.name?.slice(0, 100) || null,
+    added_by: context.user.id,
+    added_by_email: context.user.email,
+    consent_expires_at: item.consent_expiration_time || null,
+    person_id: personId,
+    ignored_accounts: plan.kind === "share" ? plan.ignore : [],
+  }).select("id").single();
+  if (error) throw error;
+  return { id: data.id as number, accounts, plan, products: item.products || [] };
+}
+
 /** Finishes connecting a bank: swaps Link's public token, stores the item and its cards. */
 export async function POST(request: Request) {
   try {
     const context = await requireHousehold(request);
-    const body = await request.json() as Body;
+    const body = await readJson<Body>(request);
     if (!body.publicToken) throw new Response("Missing the token from Plaid", { status: 400 });
     const personId = await householdPerson(context, body.personId);
     const { accessToken, itemId } = await exchangePublicToken(body.publicToken);
-    const { accounts, item } = await getAccounts(accessToken);
-    const institutionId = item.institution_id || body.institution?.id || null;
-    const plan = await connectPlan(context, institutionId, accounts, item.products);
-    if (plan.kind === "duplicate") {
-      // Don't keep (and pay for) a second copy: every transaction would be counted twice.
-      await removeItem(accessToken).catch(() => undefined);
-      // Don't point a member at a login that's hidden from them (or confirm it exists).
-      const hidden = (await hiddenItemIds(context)).has(plan.itemId);
-      throw new Response(hidden ? "This login is already connected in Cardfolio." : "This bank login is already connected; use Reconnect on it instead.", { status: 409 });
-    }
-    const { data, error } = await context.db.from("plaid_items").insert({
-      household_id: context.householdId,
-      plaid_item_id: itemId,
-      access_token_encrypted: encryptToken(accessToken),
-      institution_id: institutionId,
-      institution_name: body.institution?.name?.slice(0, 100) || null,
-      added_by: context.user.id,
-      added_by_email: context.user.email,
-      consent_expires_at: item.consent_expiration_time || null,
-      person_id: personId,
-      ignored_accounts: plan.kind === "share" ? plan.ignore : [],
-    }).select("id").single();
-    if (error) {
+    // From here the login exists (and is billed) at Plaid, so remove it again if it isn't stored.
+    const stored = await storeLogin(context, body, personId, accessToken, itemId).catch(async (error: unknown) => {
       await removeItem(accessToken).catch(() => undefined);
       throw error;
-    }
-    if (plan.kind === "share") await shareLogin(context, data.id as number, plan, item.products || []);
-    const linked = await syncItemAccounts(context, data.id as number, accounts);
-    return Response.json({ ...linked, sync: await firstSync(context, data.id as number) });
+    });
+    if (stored.plan.kind === "share") await shareLogin(context, stored.id, stored.plan, stored.products);
+    const linked = await syncItemAccounts(context, stored.id, stored.accounts);
+    return Response.json({ ...linked, sync: await firstSync(context, stored.id) });
   } catch (error) {
     return await errorResponse(error, "Couldn't connect that bank");
   }
@@ -134,11 +145,11 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const context = await requireHousehold(request);
-    const body = await request.json() as Body;
+    const body = await readJson<Body>(request);
     const { itemId } = body;
     if ("personId" in body) {
       const personId = await householdPerson(context, body.personId);
-      const { data: current, error: currentError } = await context.db.from("plaid_items").select("id, person_id").eq("household_id", context.householdId).eq("id", Number(itemId)).maybeSingle();
+      const { data: current, error: currentError } = await context.db.from("plaid_items").select("id, person_id").eq("household_id", context.householdId).eq("id", positiveId(itemId) ?? 0).maybeSingle();
       if (currentError) throw currentError;
       if (!current) throw new Response("That bank connection wasn't found", { status: 404 });
       await assertItemVisible(context, current.id as number);
@@ -172,7 +183,7 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const context = await requireHousehold(request);
-    const { itemId } = await request.json() as Body;
+    const { itemId } = await readJson<Body>(request);
     const item = await loadItem(context, itemId);
     await removeItem(item.accessToken).catch((error) => {
       // Already gone at Plaid is fine; anything else should stop us deleting our copy.

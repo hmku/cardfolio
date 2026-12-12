@@ -10,7 +10,7 @@ import { dailyReminder } from "../app/lib/core/reminders.ts";
 import { dueItems } from "../app/lib/core/stats.ts";
 import { bonusHistoryWarning, bonusProgressText, feePostingText, paymentText } from "../app/lib/presentation/card-plaid.ts";
 import { cardStatus } from "../app/lib/presentation/card-status.ts";
-import { dueText } from "../app/lib/presentation/due.ts";
+import { checkText, dueText } from "../app/lib/presentation/due.ts";
 
 const today = new Date(2026, 10, 2, 12); // Mon Nov 2, 2026
 
@@ -158,9 +158,14 @@ test("credit suggestions match name, current period and amount, once per credit"
   const viaPlaid = fixture([{ id: 1, creditId: byName("Uber One").id, holdingId: 11, periodKey: "2026", amountCents: 9900, usedOn: "2026-10-10", recordedBy: null, source: "plaid" }]);
   assert.ok(!creditSuggestions(viaPlaid, data, today).some((item) => item.credit.name === "Uber One"));
 
-  // A partial use adds up, capped at the credit's amount.
+  // A partial use marked by hand: the first posting is the bank confirming it (no suggestion);
+  // a later one adds up, capped at the credit's amount.
   const partial = fixture([{ id: 1, creditId: byName("lululemon").id, holdingId: 11, periodKey: "2026-Q4", amountCents: 5000, usedOn: "2026-10-01", recordedBy: null, source: "manual" }]);
-  assert.equal(creditSuggestions(partial, data, today).find((item) => item.credit.name === "lululemon")!.recordCents, 7500);
+  assert.ok(!creditSuggestions(partial, data, today).some((item) => item.credit.name === "lululemon"));
+  const second = { ...data, transactions: [...data.transactions, tx(10, "2026-10-20", 3000, "AMEX lululemon Credit")] };
+  assert.deepEqual(creditSuggestions(partial, second, today).filter((item) => item.credit.name === "lululemon").map((item) => [item.transaction.date, item.recordCents]), [["2026-10-20", 7500]]);
+  const lulu = creditConfirmations(partial, second, today).get(`${byName("lululemon").id}:11`)!;
+  assert.equal(lulu.status, "confirmed", "the same first posting confirms the use marked by hand");
 
   // Always-used and not-using credits never get suggestions.
   const auto = indexPortfolio({ ...portfolio, credits: credits.map((item) => (item.name === "Resy" ? { ...item, mode: "auto" as const } : item)) });
@@ -212,6 +217,44 @@ test("credits marked used by hand are checked against the bank's statement credi
   assert.equal(summarizeCardPlaid(portfolio, data, today).confirmations.size, 4);
 });
 
+test("bank checks read every Plaid card on the account and follow a credit past a product change", () => {
+  const hilton = (holdingId: number, usedOn: string): CreditUse =>
+    ({ id: 1, creditId: byName("Hilton").id, holdingId, periodKey: "2026-Q4", amountCents: 5000, usedOn, recordedBy: "Harrison", source: "manual" });
+  // A replacement card (new number) linked as a second Plaid account: the posting on either one counts.
+  const portfolio = fixture([hilton(12, "2026-10-05")]);
+  const posting = tx(21, "2026-10-14", 5000, "Hilton");
+  for (const cards of [[card(21, 2), card(22, 2)], [card(22, 2), card(21, 2)]]) {
+    const found = creditConfirmations(portfolio, { cards, transactions: [posting] }, today).get(`${byName("Hilton").id}:12`)!;
+    assert.equal(found.status, "confirmed");
+    assert.deepEqual(found.postings, [posting]);
+  }
+  assert.equal(creditConfirmations(portfolio, { cards: [card(21, 2), card(22, 2, { historyComplete: false })], transactions: [posting] }, today).size, 0,
+    "not checked while either card's history is loading");
+
+  // Amex Gold upgraded to a Platinum on Nov 1: the Gold dining credit used in October posts on the change day.
+  const dining = { ...credit(3, "Dining credit", 1000, "quarterly"), id: 900 };
+  const changed = indexPortfolio({
+    ...fixture(),
+    credits: [...credits, dining],
+    holdings: [...holdings.map((item) => (item.id === 13 ? { ...item, endedOn: "2026-11-01" } : item)),
+      { id: 14, accountId: 3, personId: 1, productId: 1, number: 3, startedOn: "2026-11-01", endedOn: null, change: "upgrade", annualFeeCents: 89500, last4: "53003" }],
+    uses: [{ id: 1, creditId: dining.id, holdingId: 13, periodKey: "2026-Q4", amountCents: 1000, usedOn: "2026-10-25", recordedBy: "Harrison", source: "manual" }],
+  });
+  const late = tx(30, "2026-11-01", 1000, "AMEX Dining Credit");
+  const found = creditConfirmations(changed, { cards: [card(30, 3)], transactions: [late] }, today).get(`${dining.id}:13`)!;
+  assert.equal(found.status, "confirmed");
+  assert.deepEqual(found.postings, [late]);
+});
+
+test("To do checks name the credit once, with the short card name", () => {
+  const portfolio = fixture([{ id: 1, creditId: byName("Hilton").id, holdingId: 12, periodKey: "2026-Q4", amountCents: 5000, usedOn: "2026-10-05", recordedBy: "Harrison", source: "manual" }]);
+  const hilton = creditConfirmations(portfolio, { cards: [card(11, 2)], transactions: [] }, today).get(`${byName("Hilton").id}:12`)!;
+  assert.deepEqual(checkText(portfolio, hilton), { label: "Check", name: "Hilton credit on biz plat HK7", text: "Hilton credit on biz plat HK7 hasn't posted", when: "marked used Oct 5" });
+  const dining = { ...hilton, credit: { ...hilton.credit, name: "Dining credit" }, markedOn: null };
+  assert.equal(checkText(portfolio, dining).name, "Dining credit on biz plat HK7", "not \"Dining credit credit\"");
+  assert.equal(checkText(portfolio, dining).when, "Q4 ends Dec 31");
+});
+
 test("payment status: statement due soon, paid, overdue", () => {
   const portfolio = fixture();
   const due = paymentStatus(card(10, 1), [], today);
@@ -235,8 +278,8 @@ test("payment status: statement due soon, paid, overdue", () => {
   assert.deepEqual(payments.map((item) => [item.account.id, item.payment.overdue]), [[1, false], [2, true]]);
   const items = dueItems(portfolio, today, undefined, payments).filter((item) => item.kind === "payment");
   assert.equal(items[0].account.id, 2, "overdue first");
-  assert.deepEqual(dueText(portfolio, items[0]), { label: "Overdue", text: "biz plat HK7 payment is overdue: pay at least $40", when: "was due Oct 28" });
-  assert.deepEqual(dueText(portfolio, items[1]), { label: "Pay", text: "$1,234 statement balance on amex plat HK2", when: "due Nov 5 (in 3d)" });
+  assert.deepEqual(dueText(portfolio, items[0], today), { label: "Overdue", text: "biz plat HK7 payment is overdue: pay at least $40", when: "was due Oct 28" });
+  assert.deepEqual(dueText(portfolio, items[1], today), { label: "Pay", text: "$1,234 statement balance on amex plat HK2", when: "due Nov 5 (in 3d)" });
 
   const reminder = dailyReminder(portfolio, today, payments)!;
   assert.ok(reminder.lines.includes("biz plat HK7 payment is overdue (minimum $40)"));
@@ -307,7 +350,7 @@ test("bonus spend counts posted purchases in the window and flags missing histor
   const status = cardStatus(portfolio, plat, holdings[0], today, view.byAccount.get(1));
   assert.ok(status.tags.some((tag) => tag.text === "175k pts: $1,000 of $8,000 spent (+$500 pending), 119 days left"));
   const bonusItem = dueItems(portfolio, new Date(2027, 0, 15, 12)).find((item) => item.kind === "bonus" && item.account.id === 1)!;
-  assert.match(dueText(portfolio, bonusItem, view).text, /amex plat HK2 · \$1,000 of \$8,000 spent/);
+  assert.match(dueText(portfolio, bonusItem, today, view).text, /amex plat HK2 · \$1,000 of \$8,000 spent/);
 });
 
 test("annual fee postings and the unlinked case", () => {
@@ -327,8 +370,8 @@ test("annual fee postings and the unlinked case", () => {
   const portfolio = fixture();
   const view = summarizeCardPlaid(portfolio, { cards: [linked], transactions }, today);
   const review = dueItems(portfolio, today).find((item) => item.kind === "review" && item.account.id === 2)!;
-  assert.equal(dueText(portfolio, review, view).when, "fee posted Oct 3: $695");
-  assert.equal(dueText(portfolio, review).when, "", "unchanged without Plaid");
+  assert.equal(dueText(portfolio, review, today, view).when, "fee posted Oct 3: $695");
+  assert.equal(dueText(portfolio, review, today).when, "", "unchanged without Plaid");
   assert.ok(cardStatus(portfolio, bizPlat, holdings[1], today, view.byAccount.get(2)).tags.some((tag) => tag.text === "Keep or close? fee posted Oct 3: $695"));
 
   // Nothing linked: nothing changes.

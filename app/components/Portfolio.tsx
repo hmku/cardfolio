@@ -3,7 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { creditState } from "../lib/core/credits";
-import { atNoon } from "../lib/core/dates";
+import { atNoon, isoDate } from "../lib/core/dates";
 import { cardTag, holdingName, indexPortfolio, type Account, type PortfolioData } from "../lib/core/model";
 import { dueItems, personStats } from "../lib/core/stats";
 import * as data from "../lib/data";
@@ -199,12 +199,13 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
     const periodKey = state.period.key;
     const previous = state.usedCents || null;
     const holdingLabel = holdingName(portfolio, holding);
+    // Dated today like the saved row, so the bank check reads "waiting" rather than "missing" until it reloads.
     void write((ctx) => data.setCreditUse(ctx, credit.id, holding.id, periodKey, amountCents), {
       optimistic: (value) => ({
         ...value,
         uses: [
           ...value.uses.filter((use) => !(use.creditId === credit.id && use.holdingId === holding.id && use.periodKey === periodKey)),
-          ...(amountCents === null ? [] : [{ id: -Date.now(), creditId: credit.id, holdingId: holding.id, periodKey, amountCents, usedOn: null, recordedBy: email || null, source: "manual" as const }]),
+          ...(amountCents === null ? [] : [{ id: -Date.now(), creditId: credit.id, holdingId: holding.id, periodKey, amountCents, usedOn: isoDate(new Date()), recordedBy: email || null, source: "manual" as const }]),
         ],
       }),
       success: `${message} ${credit.name} on ${holdingLabel}`,
@@ -262,6 +263,8 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
     const account = portfolio.account(confirmation.holding.accountId);
     return confirmation.status === "missing" && !handledChecks.has(confirmation.key) && !!account && include(account);
   }) : []), [portfolio, plaid, include, handledChecks]);
+  /** Which bank-check marks the Credits grid shows, for its legend. */
+  const bankMarks = useMemo(() => new Set(plaid ? [...plaid.confirmations.values()].map((confirmation) => confirmation.status) : []), [plaid]);
 
   /** Records a suggested credit use from a bank transaction, after a person taps Record. */
   function acceptSuggestion(suggestion: CreditSuggestion) {
@@ -397,7 +400,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
         })}
       </section>
 
-      <DueList portfolio={portfolio} items={due} plaid={plaid} checks={checks} onDismissCheck={dismissCheck} onOpenAccount={groupProps.onOpenAccount} onOpenCredits={(product) => {
+      <DueList portfolio={portfolio} today={today} items={due} plaid={plaid} checks={checks} onDismissCheck={dismissCheck} onOpenAccount={groupProps.onOpenAccount} onOpenCredits={(product) => {
         updatePrefs({ view: "credits", collapsed: { ...prefs.collapsed, [`product-${product.id}`]: false } });
         requestAnimationFrame(() => document.getElementById(groupId(product.slug))?.scrollIntoView({ behavior: "smooth", block: "start" }));
       }} />
@@ -431,8 +434,9 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
               <span><span className="cell" />Not used</span>
               <span><span className="cell off">–</span>Not enrolled</span>
               {plaid && plaid.suggestions.length > 0 && <span><span className="cell suggested" />Bank shows a credit</span>}
-              {plaid && [...plaid.confirmations.values()].some((confirmation) => confirmation.status === "confirmed") && <span><span className="cell used"><CheckIcon /><span className="bank-mark confirmed" /></span>Bank posted it</span>}
-              {plaid && [...plaid.confirmations.values()].some((confirmation) => confirmation.status === "missing") && <span><span className="cell used"><CheckIcon /><span className="bank-mark missing" /></span>Not posted by the bank</span>}
+              {bankMarks.has("confirmed") && <span><span className="cell used"><CheckIcon /><span className="bank-mark confirmed" /></span>Bank posted it</span>}
+              {bankMarks.has("waiting") && <span><span className="cell used"><CheckIcon /><span className="bank-mark waiting" /></span>Waiting for the bank</span>}
+              {bankMarks.has("missing") && <span><span className="cell used"><CheckIcon /><span className="bank-mark missing" /></span>Not posted by the bank</span>}
               {portfolio.credits.some((credit) => credit.mode === "auto") && <span><span className="cell used auto"><CheckIcon /></span>Always used</span>}
               <span>Tap a box to mark it used. Press and hold (or right-click) for a partial amount or to mark it not enrolled.</span>
             </div>

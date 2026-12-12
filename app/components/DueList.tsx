@@ -1,18 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { holdingName, type Portfolio, type Product } from "../lib/core/model";
+import type { Portfolio, Product } from "../lib/core/model";
 import type { CardPlaidView, CreditConfirmation } from "../lib/core/card-plaid";
 import type { DueItem } from "../lib/core/stats";
-import { dueText } from "../lib/presentation/due";
-import { shortDate } from "../lib/presentation/format";
+import { checkText, dueText } from "../lib/presentation/due";
 
 const TODO_PREVIEW = 5;
 
 type Row = { kind: "due"; item: DueItem } | { kind: "check"; confirmation: CreditConfirmation };
 
-export function DueList({ portfolio, items, onOpenAccount, onOpenCredits, plaid, checks = [], onDismissCheck }: {
+export function DueList({ portfolio, today, items, onOpenAccount, onOpenCredits, plaid, checks = [], onDismissCheck }: {
   portfolio: Portfolio;
+  today: Date;
   items: DueItem[];
   onOpenAccount: (id: number) => void;
   onOpenCredits: (product: Product) => void;
@@ -32,21 +32,19 @@ export function DueList({ portfolio, items, onOpenAccount, onOpenCredits, plaid,
         {(showAllTodos ? rows : rows.slice(0, TODO_PREVIEW)).map((row, index) => {
           if (row.kind === "check") {
             const { confirmation } = row;
-            const { credit, holding } = confirmation;
-            const name = `${credit.name} credit on ${holdingName(portfolio, holding)}`;
+            const text = checkText(portfolio, confirmation);
             return (
               <div key={confirmation.key} className="due-item with-action">
-                <button type="button" className="due-open" onClick={() => onOpenAccount(holding.accountId)}
+                <button type="button" className="due-open" onClick={() => onOpenAccount(confirmation.holding.accountId)}
                   title={`Marked used, but no matching statement credit has shown up on this card's bank feed. Check the card's statement, or dismiss this if it posted another way.`}>
-                  <span className="due-kind">Check</span><span>{name} hasn&apos;t posted</span>
-                  <span className="when">{confirmation.markedOn ? `marked used ${shortDate(confirmation.markedOn)}` : `${confirmation.period.label} ends ${shortDate(confirmation.period.end)}`}</span>
+                  <span className="due-kind">{text.label}</span><span>{text.text}</span><span className="when">{text.when}</span>
                 </button>
-                {onDismissCheck && <button type="button" className="btn small" onClick={() => onDismissCheck(confirmation)} aria-label={`Dismiss ${name} check`}>Dismiss</button>}
+                {onDismissCheck && <button type="button" className="btn small" onClick={() => onDismissCheck(confirmation)} aria-label={`Dismiss the ${text.name} check`}>Dismiss</button>}
               </div>
             );
           }
           const { item } = row;
-          const text = dueText(portfolio, item, plaid);
+          const text = dueText(portfolio, item, today, plaid);
           const accountId = item.kind === "credit" ? null : item.account.id;
           const product = item.kind === "credit" ? portfolio.product(item.credit.productId) : undefined;
           return (

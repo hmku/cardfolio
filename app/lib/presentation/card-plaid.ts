@@ -1,5 +1,5 @@
 import type { BonusProgress, FeePosting, PaymentStatus } from "../core/card-plaid.ts";
-import { money, shortDate } from "./format.ts";
+import { money, recentDate, shortDate } from "./format.ts";
 
 /** "$1,234 due Nov 20", "Statement paid", "Overdue · $40 minimum", or null with no statement. */
 export function paymentText(payment: PaymentStatus) {
@@ -32,7 +32,7 @@ export function bonusHistoryWarning(progress: BonusProgress) {
   return `Plaid's transactions for this card start ${shortDate(progress.historyGap)}, so earlier spend isn't counted.`;
 }
 
-/** "fee posted Oct 3: $695" (with "pending" or "refunded Oct 20"). */
-export function feePostingText(fee: FeePosting) {
-  return `fee ${fee.pending ? "pending" : "posted"} ${shortDate(fee.date)}: ${money(fee.amountCents)}${fee.refundedOn ? `, refunded ${shortDate(fee.refundedOn)}` : ""}`;
+/** "fee posted Oct 3: $695" (with "pending" or "refunded Oct 20"); last year's dates carry the year. */
+export function feePostingText(fee: FeePosting, today: Date = new Date()) {
+  return `fee ${fee.pending ? "pending" : "posted"} ${recentDate(fee.date, today)}: ${money(fee.amountCents)}${fee.refundedOn ? `, refunded ${recentDate(fee.refundedOn, today)}` : ""}`;
 }

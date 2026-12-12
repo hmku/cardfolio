@@ -320,7 +320,8 @@ test("annual fee postings and the unlinked case", () => {
   assert.deepEqual(latestFeePosting(linked, transactions, today), { date: "2026-10-03", amountCents: 69500, pending: false, refundedOn: null });
   const refunded = latestFeePosting(linked, [...transactions, tx(11, "2026-10-20", 69500, "ANNUAL MEMBERSHIP FEE REVERSAL")], today)!;
   assert.equal(refunded.refundedOn, "2026-10-20");
-  assert.equal(feePostingText(refunded), "fee posted Oct 3: $695, refunded Oct 20");
+  assert.equal(feePostingText(refunded, today), "fee posted Oct 3: $695, refunded Oct 20");
+  assert.equal(feePostingText({ ...refunded, date: "2025-12-23", refundedOn: null }, today), "fee posted Dec 23, 2025: $695", "last year's fee shows its year");
   assert.equal(latestFeePosting(null, transactions, today), null);
 
   const portfolio = fixture();

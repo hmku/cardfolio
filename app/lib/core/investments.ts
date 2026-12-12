@@ -353,3 +353,17 @@ export function activityKind(type: string | null | undefined, subtype: string | 
   if (kind === "transfer" || /transfer/.test(sub)) return "transfer";
   return "other";
 }
+
+/**
+ * Stored investment transactions Plaid no longer returns (cancelled or corrected at the bank),
+ * for one complete /investments/transactions/get pass: those dated within the pass's window, in
+ * an account the answer covered, whose id wasn't in it. Returns their row ids to delete.
+ */
+export function staleInvestmentTransactions(
+  stored: readonly { id: number; plaidInvestmentTransactionId: string; plaidAccountId: number; date: string }[],
+  pass: { returnedIds: ReadonlySet<string>; accountIds: ReadonlySet<number>; startDate: string; endDate: string },
+) {
+  return stored
+    .filter((row) => pass.accountIds.has(row.plaidAccountId) && row.date >= pass.startDate && row.date <= pass.endDate && !pass.returnedIds.has(row.plaidInvestmentTransactionId))
+    .map((row) => row.id);
+}

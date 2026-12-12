@@ -56,8 +56,8 @@ everyone signed in.
 | `credit_uses` | A credit used on a specific card in a specific period. Partial amounts add up. `source` is `manual`, `import` or `plaid` (a bank suggestion someone accepted). |
 | `credit_opt_outs` | Credits not tracked on a specific card ("not enrolled"). |
 | `action_rules` | Review rules (annual fee window, NLL, Ink Cash, RedCard). |
-| `plaid_items` | Bank logins connected through Plaid (access token encrypted), with sync status and the `/transactions/sync` cursor. Server-only; browsers see the token-free view `plaid_item_status`. |
-| `plaid_accounts` | The accounts in each login (cards, checking, brokerage…), a card's link to `accounts`, balances (current, available, limit, as Plaid reports them: a card's balance is the positive amount owed), card statement details from Liabilities (last statement, minimum payment, due date, last payment) and an optional owner (`person_id`). Members can read it and set `person_id`. |
+| `plaid_items` | Bank logins connected through Plaid (access token encrypted), with sync status and the `/transactions/sync` cursor. A disconnected login stays with `removed_at` set and no token, so its accounts keep their history. Server-only; browsers see the token-free view `plaid_item_status` (server code reads `plaid_items` itself: the view filters by the signed-in member). |
+| `plaid_accounts` | The accounts in each login (cards, checking, brokerage…), a card's link to `accounts`, balances (current, available, limit, as Plaid reports them: a card's balance is the positive amount owed), card statement details from Liabilities (last statement, minimum payment, due date, last payment) and an optional owner (`person_id`). `disconnected_at` is set when its login was disconnected: it keeps its transactions and history but has no balance. Members can read it and set `person_id`. |
 | `transactions` | One row per Plaid transaction. `amount_cents` is **positive for money in, negative for money out** (Plaid's sign flipped). Plaid's merchant, logo and personal finance category are kept; members may change `category_id` (with `category_source = 'manual'`), `notes`, `excluded` (hide from cash flow) and `reviewed`. `search_text` (merchant, description, notes, lower-cased, trigram-indexed) backs search. |
 | `categories` | The household's categories: name, `kind` (`income`, `expense`, `transfer`; transfers never count in cash flow), emoji, color, sort, and the Plaid category codes (`plaid_categories`) that map to it by default. A default set is added for each household. |
 | `category_rules` | "Merchant or description contains …" (optionally on one account) → category, optionally also excluded. Account-specific rules win, then the longest text. |
@@ -263,14 +263,22 @@ How a sync works (`db/plaid-sync.ts`):
   `/accounts/balance/get` isn't used), then only the products the login has: transactions via
   `/transactions/sync` (cursor saved only after a complete pass; restarts if Plaid's data
   changes mid-pass), card statement details via `/liabilities/get`, holdings via
-  `/investments/holdings/get` and 24 months of `/investments/transactions/get`. A product the
-  bank doesn't offer is skipped; a login error marks the connection "Needs reconnecting".
+  `/investments/holdings/get` and 24 months of `/investments/transactions/get` (stored ones in
+  that window Plaid no longer returns, e.g. cancelled, are deleted). A product the bank doesn't
+  offer is skipped; a login error marks the connection "Needs reconnecting".
 - **Categories**: a new transaction gets the first matching household rule, else the
   category mapped from Plaid's personal finance category. Later syncs never change a
   category someone picked by hand, and a posted transaction keeps the notes and category of
   the pending one it replaces.
 - **Snapshots**: every sync writes today's balance for each account; the daily job also
   carries manual accounts forward, so net worth history has a point per day.
+- **Disconnecting** (Settings → Bank connections → Disconnect) removes the login at Plaid
+  (which stops billing) but keeps its accounts, transactions, investment transactions and
+  balance history (`cardfolio_disconnect_plaid_item`). The login leaves Settings and is never
+  synced again; its accounts lose their live balance, holdings and card due dates, and a zero
+  snapshot that day ends them in net worth history. Connecting the same login again (same bank,
+  last digits and account type) continues those accounts, keeping their card links, owners,
+  rules and history older than the 730 days the new login pulls again.
 
 What a linked card adds to Cards and Credits (`app/lib/core/card-plaid.ts`; an unlinked card
 looks as before):

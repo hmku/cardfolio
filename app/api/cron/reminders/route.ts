@@ -4,6 +4,7 @@ import { loadCardPlaidData } from "@/app/lib/finance-data";
 import { indexPortfolio } from "@/app/lib/core/model";
 import { dailyReminder } from "@/app/lib/core/reminders";
 import { loadPortfolio } from "@/app/lib/data";
+import { loadServerBankLogins } from "@/db/plaid";
 import { sendPush } from "@/db/push";
 import { adminClient, errorMessage, householdToday, isCronRequest } from "@/db/storage";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -17,7 +18,8 @@ async function remindHousehold(db: SupabaseClient, householdId: string, today: D
   // Payments due on Plaid-linked cards. If those can't be loaded, the card reminders still go
   // out and the error is logged and reported here.
   let paymentsError: string | undefined;
-  const payments = await loadCardPlaidData({ db, householdId }, { today: sentOn })
+  // The service-role client reads logins from plaid_items (the member-only view returns nothing).
+  const payments = await loadCardPlaidData({ db, householdId }, { today: sentOn, logins: loadServerBankLogins({ db, householdId }) })
     .then((plaid) => paymentsDue(portfolio, plaid, today))
     .catch((reason: unknown) => {
       console.error("Reminders: couldn't load payments due", householdId, reason);

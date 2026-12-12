@@ -37,9 +37,10 @@ export async function POST(request: Request) {
   if (action.kind === "ignore" || !payload.item_id) return Response.json({ ok: true, ignored: true });
 
   const db = adminClient();
-  const { data: item, error } = await db.from("plaid_items").select("id, household_id, status, error_code").eq("plaid_item_id", payload.item_id).maybeSingle();
+  const { data: item, error } = await db.from("plaid_items").select("id, household_id, status, error_code").eq("plaid_item_id", payload.item_id).is("removed_at", null).maybeSingle();
   if (error) return Response.json({ error: error.message }, { status: 500 });
-  // An item we don't know (e.g. already disconnected): acknowledge so Plaid doesn't retry.
+  // An item we don't know or that was disconnected (its history is kept, but it's never synced
+  // again): acknowledge so Plaid doesn't retry.
   if (!item) return Response.json({ ok: true, unknownItem: true });
 
   if (action.kind === "status") {

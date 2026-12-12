@@ -488,23 +488,6 @@ function addedProducts(newProducts: readonly string[] | null | undefined, stored
   return syncProductsOf(newProducts).filter((product) => !have.has(product));
 }
 
-/**
- * Whether a newly connected login repeats one already stored: same institution, every
- * account with last digits matches one there by digits and subtype (the check Plaid suggests),
- * and it brings no product the stored login lacks (`products` are the new item's Plaid
- * products; a login connected again for Investments isn't a duplicate). Logins whose accounts
- * have no last digits are never treated as duplicates.
- */
-export function isDuplicateLogin(
-  institutionId: string | null | undefined,
-  accounts: readonly LoginAccount[],
-  existing: readonly StoredLogin[],
-  products?: readonly string[] | null,
-) {
-  const match = matchingLogin(institutionId, accounts, existing);
-  return !!match && addedProducts(products, match.syncedProducts).length === 0;
-}
-
 /** Whether a product step covers an account of this Plaid type. */
 function productCovers(product: SyncProduct, type: string | null) {
   if (product === "holdings" || product === "investment_transactions") return type === "investment";
@@ -525,7 +508,14 @@ export type LoginConnectPlan<Id> =
    */
   | { kind: "share"; itemId: Id; move: { rowId: number; plaidAccountId: string }[]; ignore: string[]; release: string[] };
 
-/** What to do with a newly connected login, given the household's stored ones (see isDuplicateLogin). */
+/**
+ * What to do with a newly connected login, given the household's stored ones. It repeats a
+ * stored login when the institution is the same and every account with last digits matches one
+ * there by digits and subtype (the check Plaid suggests); logins whose accounts have no last
+ * digits never do. A repeat that brings no product the stored login lacks is a duplicate; one
+ * that does (a login connected again for Investments) is shared. Unknown products on either
+ * side count as nothing new.
+ */
 export function planLoginConnect<Id>(
   institutionId: string | null | undefined,
   accounts: readonly ConnectAccount[],

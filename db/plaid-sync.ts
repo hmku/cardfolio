@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isoDate } from "@/app/lib/core/dates";
+import { staleInvestmentTransactions } from "@/app/lib/core/investments";
 import {
   ALL_SYNC_PRODUCTS,
   balanceColumns,
@@ -99,7 +100,7 @@ async function claimSyncLease(context: SyncContext, itemId: number) {
   const startedAt = new Date().toISOString();
   const staleBefore = new Date(Date.now() - LEASE_MS).toISOString();
   const claimed = must(await context.db.from("plaid_items").update({ sync_started_at: startedAt })
-    .eq("household_id", context.householdId).eq("id", itemId)
+    .eq("household_id", context.householdId).eq("id", itemId).is("removed_at", null)
     .or(`sync_started_at.is.null,sync_started_at.lt.${staleBefore}`)
     .select("id"), "start the sync") || [];
   return claimed.length ? startedAt : null;
@@ -115,8 +116,8 @@ type LoadedItem = { id: number; institutionName: string | null; accessToken: str
 async function loadSyncItem(context: SyncContext, itemId: number): Promise<LoadedItem> {
   const data = must(await context.db.from("plaid_items")
     .select("id, institution_name, access_token_encrypted, transactions_cursor")
-    .eq("household_id", context.householdId).eq("id", itemId).maybeSingle(), "load the bank connection");
-  if (!data) throw new Response("That bank connection wasn't found", { status: 404 });
+    .eq("household_id", context.householdId).eq("id", itemId).is("removed_at", null).maybeSingle(), "load the bank connection");
+  if (!data?.access_token_encrypted) throw new Response("That bank connection wasn't found", { status: 404 });
   return {
     id: data.id as number,
     institutionName: (data.institution_name as string | null) ?? null,
@@ -135,7 +136,8 @@ async function accountMap(context: SyncContext, itemId: number) {
 async function saveBalances(context: SyncContext, accounts: PlaidAccount[] | undefined, now: string) {
   for (const account of accounts || []) {
     if (!account.balances) continue;
-    must(await context.db.from("plaid_accounts").update(balanceColumns(account.balances, now)).eq("household_id", context.householdId).eq("plaid_account_id", account.account_id), "save balances");
+    // Not on an account whose login was disconnected meanwhile: its balance is unknown from then on.
+    must(await context.db.from("plaid_accounts").update(balanceColumns(account.balances, now)).eq("household_id", context.householdId).eq("plaid_account_id", account.account_id).is("disconnected_at", null), "save balances");
   }
 }
 
@@ -249,7 +251,7 @@ async function syncLiabilities(context: SyncContext, item: LoadedItem, now: stri
       last_payment_date: card.last_payment_date ?? null,
       is_overdue: card.is_overdue ?? null,
       liabilities_updated_at: now,
-    }).eq("household_id", context.householdId).eq("plaid_account_id", card.account_id), "save card statement details");
+    }).eq("household_id", context.householdId).eq("plaid_account_id", card.account_id).is("disconnected_at", null), "save card statement details");
   }
 }
 
@@ -344,18 +346,28 @@ type PlaidInvestmentTransaction = {
   unofficial_currency_code?: string | null;
 };
 
-/** The last 24 months of investment transactions, paged by offset. */
+/**
+ * The last 24 months of investment transactions, paged by offset. Stored ones in that window
+ * that Plaid no longer returns (cancelled) are deleted afterwards.
+ */
 async function syncInvestmentTransactions(context: SyncContext, item: LoadedItem, today: string, now: string) {
   const startDate = monthsBefore(today, 24);
   const accountIds = await accountMap(context, item.id);
   let offset = 0;
   let saved = 0;
+  const returnedIds = new Set<string>();
+  const reported = new Set<number>();
   for (;;) {
     const page = await plaid<{ accounts: PlaidAccount[]; investment_transactions: PlaidInvestmentTransaction[]; securities: PlaidSecurity[]; total_investment_transactions: number }>(
       "/investments/transactions/get",
       { access_token: item.accessToken, start_date: startDate, end_date: today, options: { count: PAGE, offset } },
     );
     if (offset === 0) await saveBalances(context, page.accounts, now);
+    for (const account of page.accounts || []) {
+      const id = accountIds.get(account.account_id);
+      if (id !== undefined) reported.add(id);
+    }
+    for (const transaction of page.investment_transactions || []) returnedIds.add(transaction.investment_transaction_id);
     const securityIds = await saveSecurities(context, page.securities || [], now);
     const rows = (page.investment_transactions || []).flatMap((transaction) => {
       const plaidAccountId = accountIds.get(transaction.account_id);
@@ -382,17 +394,38 @@ async function syncInvestmentTransactions(context: SyncContext, item: LoadedItem
     offset += count;
     if (count === 0 || offset >= (page.total_investment_transactions ?? 0)) break;
   }
+  await removeStaleInvestmentTransactions(context, { returnedIds, accountIds: reported, startDate, endDate: today });
   must(await context.db.from("plaid_items").update({ investments_synced_at: now }).eq("id", item.id), "save the investments sync time");
   return saved;
 }
 
+/** Deletes stored investment transactions a complete pass no longer returned (see staleInvestmentTransactions). */
+async function removeStaleInvestmentTransactions(context: SyncContext, pass: Parameters<typeof staleInvestmentTransactions>[1]) {
+  if (!pass.accountIds.size) return 0;
+  const stored = [];
+  for (let from = 0; ; from += 1000) {
+    const rows = must(await context.db.from("investment_transactions").select("id, plaid_investment_transaction_id, plaid_account_id, date")
+      .eq("household_id", context.householdId).in("plaid_account_id", [...pass.accountIds])
+      .gte("date", pass.startDate).lte("date", pass.endDate).order("id").range(from, from + 999), "load investment transactions") || [];
+    stored.push(...rows.map((row) => ({ id: row.id as number, plaidInvestmentTransactionId: row.plaid_investment_transaction_id as string, plaidAccountId: row.plaid_account_id as number, date: String(row.date) })));
+    if (rows.length < 1000) break;
+  }
+  const stale = staleInvestmentTransactions(stored, pass);
+  for (const ids of chunks(stale, 200)) must(await context.db.from("investment_transactions").delete().eq("household_id", context.householdId).in("id", ids), "remove cancelled investment transactions");
+  return stale.length;
+}
+
 // ---------- snapshots ----------
 
-/** Writes today's balance snapshot for every Plaid and (not archived) manual account in the household. */
+/**
+ * Writes today's balance snapshot for every connected Plaid account and every (not archived)
+ * manual account in the household. Accounts of a disconnected login get none (their history
+ * ended with a zero on the day it was disconnected).
+ */
 export async function writeSnapshots(context: SyncContext, date = syncDate()) {
   const { db, householdId } = context;
   const [plaidAccounts, manualAccounts] = await Promise.all([
-    db.from("plaid_accounts").select("id, type, current_balance_cents, available_balance_cents, currency").eq("household_id", householdId),
+    db.from("plaid_accounts").select("id, type, current_balance_cents, available_balance_cents, currency").eq("household_id", householdId).is("disconnected_at", null),
     db.from("manual_accounts").select("id, balance_cents, liability, archived, currency").eq("household_id", householdId),
   ]);
   const rows = snapshotRows({
@@ -435,8 +468,8 @@ export type SyncOptions = {
 export async function syncItem(context: SyncContext, itemId: number, options: SyncOptions = {}): Promise<ItemSyncResult> {
   const lease = await claimSyncLease(context, itemId);
   if (!lease) {
-    const { data } = await context.db.from("plaid_items").select("id, institution_name").eq("household_id", context.householdId).eq("id", itemId).maybeSingle();
-    if (!data) throw new Response("That bank connection wasn't found", { status: 404 });
+    const { data } = await context.db.from("plaid_items").select("id, institution_name, removed_at").eq("household_id", context.householdId).eq("id", itemId).maybeSingle();
+    if (!data || data.removed_at) throw new Response("That bank connection wasn't found", { status: 404 });
     return { ...emptyResult(itemId, (data.institution_name as string | null) ?? null), skipped: "already syncing" };
   }
   try {
@@ -520,9 +553,9 @@ async function syncLeasedItem(context: SyncContext, itemId: number, options: Syn
   return result;
 }
 
-/** Syncs every login in a household (one after another), then writes the day's snapshots once. */
+/** Syncs every connected login in a household (one after another), then writes the day's snapshots once. */
 export async function syncHousehold(context: SyncContext, options: Omit<SyncOptions, "snapshots"> = {}) {
-  const items = must(await context.db.from("plaid_items").select("id").eq("household_id", context.householdId).order("id"), "load bank connections") || [];
+  const items = must(await context.db.from("plaid_items").select("id").eq("household_id", context.householdId).is("removed_at", null).order("id"), "load bank connections") || [];
   const results: ItemSyncResult[] = [];
   for (const { id } of items) {
     try {

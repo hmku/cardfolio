@@ -3,7 +3,6 @@ import { isoDate } from "./core/dates.ts";
 import {
   isLast4,
   LAST4_ERROR,
-  nextHoldingNumber,
   type Account,
   type AccountStatus,
   type ActionRule,
@@ -273,43 +272,23 @@ export async function createAccount(context: Context, draft: AccountDraft, newPr
   return num(id);
 }
 
-/** Saves an account and corrects its current product (type, number, fee, last digits). */
-export async function updateAccount(context: Context, account: Account, current: Holding, draft: AccountDraft, allHoldings: Holding[]) {
-  let holdings = allHoldings;
-  const { db, householdId } = context;
-  const own = holdings.filter((holding) => holding.accountId === account.id);
-  const personChanged = account.personId !== draft.personId;
-  // Moving a card to the other cardholder: clear its numbers first so they can't clash with theirs.
-  if (personChanged) check(await db.from("account_products").update({ number: null }).eq("household_id", householdId).eq("account_id", account.id), "save the card");
-  check(await db.from("accounts").update(accountValues(draft)).eq("household_id", householdId).eq("id", account.id), "save the card");
-  if (personChanged) {
-    const others = holdings.filter((holding) => holding.accountId !== account.id);
-    for (const holding of own.filter((item) => item.id !== current.id && item.number !== null)) {
-      const number = nextHoldingNumber(others, draft.personId, holding.productId);
-      others.push({ ...holding, personId: draft.personId, number });
-      check(await db.from("account_products").update({ number }).eq("household_id", householdId).eq("id", holding.id), "save the card");
-    }
-    holdings = others;
-  }
-  const approved = draft.status === "open" || draft.status === "closed";
-  const productChanged = current.productId !== draft.productId || personChanged;
-  // A corrected card type or cardholder gets the next free number unless one was typed in.
-  let number = draft.number;
-  if (approved && (number === null || (productChanged && number === current.number))) {
-    number = nextHoldingNumber(holdings.filter((holding) => holding.id !== current.id), draft.personId, draft.productId);
-  }
-  check(await db.from("account_products").update({
-    product_id: draft.productId,
-    number: approved ? number : null,
-    annual_fee_cents: draft.annualFeeCents,
-    last4: draft.last4,
-  }).eq("household_id", householdId).eq("id", current.id), "save the card");
-  // The first product starts when the account was approved (or applied, while pending).
-  const first = own.sort((left, right) => left.startedOn.localeCompare(right.startedOn) || left.id - right.id)[0];
-  const opened = draft.approvedOn || draft.appliedOn;
-  if (first && opened && opened !== first.startedOn) {
-    check(await db.from("account_products").update({ started_on: opened }).eq("household_id", householdId).eq("id", first.id), "save the card");
-  }
+/**
+ * Saves an account and corrects its current product (type, number, fee, last digits), in one
+ * transaction (cardfolio_update_account). Moving a card to another cardholder renumbers its
+ * other products with that person's next free numbers.
+ */
+export async function updateAccount(context: Context, account: Account, current: Holding, draft: AccountDraft) {
+  check(await context.db.rpc("cardfolio_update_account", {
+    p_household: context.householdId,
+    p_account: account.id,
+    p_values: accountValues(draft),
+    p_holding: current.id,
+    p_product: draft.productId,
+    p_number: draft.number,
+    p_annual_fee_cents: draft.annualFeeCents,
+    p_last4: draft.last4,
+    p_started_on: draft.approvedOn || draft.appliedOn || null,
+  }), "save the card");
 }
 
 /** Records an upgrade or downgrade: the current product ends and a new one (optionally a new card type) starts on `date`. */

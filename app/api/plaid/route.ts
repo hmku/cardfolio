@@ -4,12 +4,15 @@ import { errorResponse, requireHousehold } from "@/db/storage";
 
 export const runtime = "nodejs";
 
-/** The household's bank connections and the cards Plaid found in each (no tokens). */
+/**
+ * The household's connected bank logins and the cards Plaid found in each (no tokens).
+ * Disconnected logins are left out; their accounts and history stay on the finance pages.
+ */
 export async function GET(request: Request) {
   try {
     const context = await requireHousehold(request);
     const [items, accounts] = await Promise.all([
-      context.db.from("plaid_items").select("id, institution_name, status, error_code, added_by_email, consent_expires_at, last_synced_at, created_at, person_id").eq("household_id", context.householdId).order("created_at"),
+      context.db.from("plaid_items").select("id, institution_name, status, error_code, added_by_email, consent_expires_at, last_synced_at, created_at, person_id").eq("household_id", context.householdId).is("removed_at", null).order("created_at"),
       context.db.from("plaid_accounts").select("id, item_id, name, official_name, mask, type, subtype, account_id, link_source").eq("household_id", context.householdId).order("name"),
     ]);
     if (items.error) throw items.error;

@@ -195,20 +195,27 @@ export type BankLogin = {
   /** Plaid's transactions_update_status, e.g. HISTORICAL_UPDATE_COMPLETE once two years are in. */
   transactionsStatus: string | null;
   syncedProducts: string[];
+  /** When the login was disconnected (its accounts and their history are kept), else null. */
+  removedAt: string | null;
 };
 
+/** A plaid_item_status (or, on the server, plaid_items) row as a BankLogin. */
+export const toBankLogin = (row: Row): BankLogin => ({
+  id: num(row.id),
+  institutionName: text(row.institution_name),
+  status: row.status as BankLogin["status"],
+  errorCode: text(row.error_code),
+  consentExpiresAt: text(row.consent_expires_at),
+  lastSyncedAt: text(row.last_synced_at),
+  transactionsStatus: text(row.transactions_status),
+  syncedProducts: (row.synced_products as string[]) || [],
+  removedAt: text(row.removed_at),
+});
+
+/** The household's bank logins, for a signed-in member (server code uses loadServerBankLogins in db/plaid.ts). */
 export async function loadBankLogins(context: FinanceContext): Promise<BankLogin[]> {
   const rows = check(await context.db.from("plaid_item_status").select("*").eq("household_id", context.householdId).order("created_at"), "load bank connections") || [];
-  return rows.map((row) => ({
-    id: num(row.id),
-    institutionName: text(row.institution_name),
-    status: row.status as BankLogin["status"],
-    errorCode: text(row.error_code),
-    consentExpiresAt: text(row.consent_expires_at),
-    lastSyncedAt: text(row.last_synced_at),
-    transactionsStatus: text(row.transactions_status),
-    syncedProducts: (row.synced_products as string[]) || [],
-  }));
+  return rows.map(toBankLogin);
 }
 
 export type BankAccount = {
@@ -223,6 +230,11 @@ export type BankAccount = {
   subtype: string | null;
   /** The Cardfolio card (accounts.id) a credit card is linked to. */
   cardAccountId: number | null;
+  /**
+   * When its login was disconnected, else null. A disconnected account keeps its transactions
+   * and balance history, but has no balance any more and doesn't count for its card.
+   */
+  disconnectedAt: string | null;
   personId: number | null;
   /** As Plaid reports them: a card's or loan's current balance is the positive amount owed. */
   currentCents: number | null;
@@ -263,6 +275,7 @@ export async function loadBankAccounts(context: FinanceContext, logins?: Promise
     type: text(row.type),
     subtype: text(row.subtype),
     cardAccountId: numOrNull(row.account_id),
+    disconnectedAt: text(row.disconnected_at),
     personId: numOrNull(row.person_id),
     currentCents: numOrNull(row.current_balance_cents),
     availableCents: numOrNull(row.available_balance_cents),
@@ -659,14 +672,16 @@ const toCardTransaction = (row: Row): CardTransaction => ({
  * their balances and statements, plus only the transactions those features read: money in
  * over the last ~13 months (payments and statement credits), annual fee postings, and
  * purchases on cards in a welcome-bonus window (`bonusWindows`, by Cardfolio account id,
- * YYYY-MM-DD bounds). Works with the service-role client too (the reminder cron).
+ * YYYY-MM-DD bounds). Accounts of a disconnected login don't count. Server code (the reminder
+ * cron, with the service-role client) passes `logins` from loadServerBankLogins, since the
+ * plaid_item_status view returns nothing to it.
  */
-export async function loadCardPlaidData(context: FinanceContext, options: { today: string; bonusWindows?: { accountId: number; from: string; to: string }[] }): Promise<CardPlaidData> {
+export async function loadCardPlaidData(context: FinanceContext, options: { today: string; bonusWindows?: { accountId: number; from: string; to: string }[]; logins?: Promise<BankLogin[]> }): Promise<CardPlaidData> {
   // The cards work without their logins (only whether their history is complete is then unknown).
-  const loginList = loadBankLogins(context).catch(() => [] as BankLogin[]);
+  const loginList = (options.logins ?? loadBankLogins(context)).catch(() => [] as BankLogin[]);
   const [accounts, logins] = await Promise.all([loadBankAccounts(context, loginList), loginList]);
   const status = new Map(logins.map((login) => [login.id, login.transactionsStatus]));
-  const linked = accounts.filter((account) => account.type === "credit" && account.cardAccountId !== null);
+  const linked = accounts.filter((account) => account.type === "credit" && account.cardAccountId !== null && account.disconnectedAt === null);
   if (!linked.length) return { cards: [], transactions: [] };
   const ids = linked.map((account) => account.id);
   const since = isoDate(addDays(parseDate(options.today)!, -FEE_LOOKBACK_DAYS));

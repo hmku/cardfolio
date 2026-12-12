@@ -60,19 +60,26 @@ done and move them to **Done** with the date.
 
 ## Review follow-ups
 
-- [ ] Make account edits (`updateAccount`, including moving a card to another cardholder)
-      transactional like the new `cardfolio_*` functions. New cards, product changes/undo and
-      credit uses already are.
+- [ ] **Apply migrations** `20261212000101_update_account.sql` (card edits as one transaction)
+      and `20261212000102_plaid_soft_disconnect.sql` (disconnect keeps history) to Supabase
+      before deploying the code that calls them: editing a card and disconnecting a bank fail
+      until they're applied. Then edit a card (e.g. move it to the other cardholder and back)
+      and check its numbers.
+- [ ] Disconnected logins' accounts still show on Accounts (no balance, "Last synced" from
+      before) and in the Investments account picker. Decide: hide them there, or show a
+      "Disconnected" tag (`BankAccount.disconnectedAt`, `BankLogin.removedAt`). There's no way
+      to delete a disconnected login's history from the app yet (SQL: delete the
+      `plaid_items` row with `removed_at` set; its accounts, transactions and snapshots cascade).
+- [ ] Connecting a disconnected login again deletes the kept accounts' transactions from the
+      last 730 days (the new login pulls them again), so categories and notes set by hand on
+      those are lost, and a bank that returns less than 730 days leaves a gap. If that bites,
+      match old and new transactions (account, date, amount, description) and copy the user
+      fields instead.
+- [ ] Disconnecting a login whose accounts another connection of the same login skips
+      (`ignored_accounts`, the "connect again for Investments" case) leaves those accounts
+      unsynced by either; reconnect the remaining login's other product or remove the ids from
+      its `ignored_accounts` by hand.
 
-- [ ] Reminder cron and server code read `plaid_item_status`, which returns nothing for the
-      service-role client (it filters by signed-in member): read `plaid_items` server-side so
-      the cron knows each login's history status and institution name.
-- [ ] `isDuplicateLogin` in `app/lib/core/finance.ts` is only used by
-      `tests/plaid-server.test.ts` (the app uses `planLoginConnect`): remove it with its test.
-- [ ] Re-inviting someone who's already a member resets them to pending (`inviteMember` upserts
-      `accepted_at: null`); skip members who already accepted.
-- [ ] Investment transactions Plaid stops returning (cancelled) are never deleted; delete them
-      within Plaid's 24-month window on sync.
 
 ## Agents
 
@@ -113,8 +120,6 @@ done and move them to **Done** with the date.
         reads wrong (e.g. store an archived date).
   - [ ] Idea: backfill investment value history from investment transactions and prices
         (Plaid gives 24 months of transactions but no past balances).
-  - [ ] Disconnecting a login deletes its accounts, transactions, holdings and snapshots
-        (cascade). Consider keeping history (soft-delete the item) before connecting real banks.
   - [ ] Guesses to check with real data: default category mapping (Plaid PFC v2 codes in
         `cardfolio_seed_categories`), and that Amex/Chase return Liabilities for every card.
   - [ ] Supabase security advisor will flag the `plaid_item_status` view (it filters by
@@ -198,6 +203,18 @@ done and move them to **Done** with the date.
       history.
 
 ## Done
+- 2026-12-12: Review follow-ups (server): editing a card is one Postgres transaction
+  (`cardfolio_update_account`, also when moving it to the other cardholder); the reminder cron
+  reads logins from `plaid_items` (`loadServerBankLogins`), so it knows each login's history
+  status; `isDuplicateLogin` removed (its cases now test `planLoginConnect`); inviting someone
+  who's already a member says so instead of resetting them to pending; an investments sync
+  deletes stored investment transactions in its 24-month window that Plaid no longer returns.
+- 2026-12-12: Disconnecting a bank keeps its history: the login is removed at Plaid and marked
+  removed (`plaid_items.removed_at`, token cleared), its accounts are marked disconnected and
+  keep their transactions, investment transactions and balance history (a zero snapshot ends
+  them in net worth), holdings are deleted. Removed logins are never synced, are hidden from
+  Settings → Bank connections, and don't count as duplicates; connecting the same login again
+  continues the kept accounts (card links, owners, rules, older history).
 - 2026-12-12: 5/24 follows the data points instead of 730 days: a card drops off on the first
   day of the month after its 24-month anniversary (`fiveTwentyFourDrop` in
   `app/lib/core/stats.ts`), so the Dec 2024 cards drop Jan 1, 2027, not Dec 8 / Dec 14.

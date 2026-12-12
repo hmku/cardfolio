@@ -134,7 +134,7 @@ export function BankSettings({ portfolio, api, notify, onChanged }: { portfolio:
     setBusy(item.id);
     try {
       await api("/api/plaid/items", { method: "DELETE", body: { itemId: item.id } });
-      notify(`Disconnected ${item.institutionName}`);
+      notify(`Disconnected ${item.institutionName}. Its transactions and balance history are kept.`);
       await changed();
     } catch (reason) {
       notify(errorText(reason, "Couldn't disconnect that bank"), true);

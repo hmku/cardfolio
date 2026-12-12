@@ -147,10 +147,20 @@ export async function householdMembers(context: HouseholdContext) {
   return { members: members.data || [], invitations: invitations.data || [] };
 }
 
+/** Whether `email` (normalized) belongs to one of the household's members, ignoring case and spaces. */
+export function isMember(members: readonly { email: string | null }[], email: string) {
+  return members.some((member) => normalizeEmail(member.email) === normalizeEmail(email));
+}
+
 export async function inviteMember(context: HouseholdContext, rawEmail: unknown) {
   if (context.role !== "owner") throw new Response("Only an owner can add people", { status: 403 });
   const email = normalizeEmail(String(rawEmail || ""));
   if (!email || !email.includes("@")) throw new Response("Enter a valid email address", { status: 400 });
+  // Re-inviting would reset an accepted invitation to pending; someone who already signed in stays as they are.
+  const { data: members, error: membersError } = await context.db.from("household_members").select("email").eq("household_id", context.householdId);
+  if (membersError) throw membersError;
+  if (isMember(members || [], email)) throw new Response(`${email} is already a member`, { status: 409 });
+  // Otherwise (a new person, a pending invitation, or someone removed since) the invitation is (re)opened.
   const { error } = await context.db.from("household_invitations").upsert({
     household_id: context.householdId,
     email,

@@ -98,3 +98,28 @@ export function hideInvestmentCounts<T extends object>(result: T): T {
   const products = Object.fromEntries(Object.entries(result.products).filter(([product]) => !INVESTMENT_PRODUCTS.has(product)));
   return { ...result, products, ...("holdings" in result ? { holdings: 0 } : {}), ...("investmentTransactions" in result ? { investmentTransactions: 0 } : {}) };
 }
+
+export type TakeoverAccount = { plaidAccountId: string; mask: string | null; subtype: string | null; type: string | null };
+export type DisconnectedAccount = { rowId: number; mask: string | null; subtype: string | null; type: string | null };
+
+/**
+ * When a bank login that was disconnected is connected again: which kept (disconnected)
+ * accounts each new Plaid account continues, by last digits, type and subtype. `kept` comes
+ * from the household's removed logins at the same bank, most recently disconnected first; each
+ * kept account is taken over at most once, and an account without last digits never is (it
+ * starts fresh). The taken-over rows keep their id, so their transactions, balance history,
+ * card link, owner and account rules carry on under the new login.
+ */
+export function planAccountTakeover(accounts: readonly TakeoverAccount[], kept: readonly DisconnectedAccount[]) {
+  const key = (account: { mask: string | null; subtype: string | null; type: string | null }) => `${account.mask}|${account.type || ""}|${account.subtype || ""}`;
+  const free = [...kept];
+  const takeover: { rowId: number; plaidAccountId: string }[] = [];
+  for (const account of accounts) {
+    if (!account.mask) continue;
+    const index = free.findIndex((row) => row.mask && key(row) === key(account));
+    if (index < 0) continue;
+    takeover.push({ rowId: free[index].rowId, plaidAccountId: account.plaidAccountId });
+    free.splice(index, 1);
+  }
+  return takeover;
+}

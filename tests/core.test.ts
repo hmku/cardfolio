@@ -516,7 +516,7 @@ test("net worth over a range carries the earlier balance to the range start", ()
   assert.deepEqual(periodChange(sliced), { startDate: "2026-08-02", startCents: 1000, endCents: 1500, changeCents: 500, percent: 0.5 });
   assert.deepEqual(seriesFrom(series, "2026-06-01"), series, "history starts inside the range");
   assert.equal(periodChange([]), null);
-  assert.equal(periodChange([{ date: "2026-10-01", valueCents: 0 }], 100)!.percent, null);
+  assert.equal(periodChange([{ date: "2026-09-01", valueCents: 0 }, { date: "2026-10-01", valueCents: 100 }])!.percent, null, "no percent from zero");
 });
 
 test("positions aggregate by security across accounts with gains, allocation and sorting", () => {

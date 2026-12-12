@@ -139,6 +139,12 @@ done and move them to **Done** with the date.
         ones Harrison dismissed. Move them to a small table if that's annoying.
   - [ ] A credit posted early in the next period (bought Oct 31, credited Nov 2) is suggested
         for the new period; check how often that happens.
+  - [ ] Credit confirmations only look at the current period: a credit used at the very end
+        of a period (marked Nov 30, credited Dec 2) isn't confirmed once the new period starts,
+        and its posting may be suggested for the new period. Check against real postings
+        after a month boundary; if it happens, also check the previous period for ~2 weeks.
+  - [ ] If a credit keeps showing "hasn't posted" although it did, its bank description doesn't
+        match: add an alias in `CREDIT_ALIASES` (`app/lib/core/card-plaid.ts`).
   - [ ] Check that bonus spend roughly matches the issuer's tracker for a card in its window,
         and that Liabilities' due dates and `is_overdue` look right for Amex and Chase.
   - [ ] Not tried in a browser with real data yet (built without signing in): open a linked
@@ -180,6 +186,10 @@ done and move them to **Done** with the date.
       history.
 
 ## Done
+- 2026-12-12: Credit confirmations: credits checked off by hand on a Plaid-linked card are
+  checked against the bank's statement credits (`creditConfirmations` in
+  `app/lib/core/card-plaid.ts`): the Credits grid and card drawer show confirmed / waiting /
+  never posted, and a credit that hasn't posted 10 days after it was marked shows in To do.
 - 2026-11-03: Credit matcher checked against two years of real Amex postings: "Platinum Hotel
   Credit" now counts as Fine Hotels, and a bare "Hilton" posting is the Business Platinum Hilton
   credit (not flagged "could be a refund"). Dell, ChatGPT, Delta Stays, CLEAR, Wireless, Uber One,

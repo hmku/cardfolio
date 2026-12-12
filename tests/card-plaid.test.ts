@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  bonusProgress, creditKeywords, creditMatchScore, creditSuggestions, isAnnualFee, isBonusSpend, isCardPayment, latestFeePosting,
+  bonusProgress, CONFIRM_WAIT_DAYS, creditConfirmations, creditKeywords, creditMatchScore, creditSuggestions, isAnnualFee, isBonusSpend, isCardPayment, latestFeePosting,
   linkedCard, paymentStatus, paymentsDue, suggestionKey, summarizeCardPlaid,
   type CardPlaidData, type CardTransaction, type LinkedCard,
 } from "../app/lib/core/card-plaid.ts";
@@ -165,6 +165,51 @@ test("credit suggestions match name, current period and amount, once per credit"
   // Always-used and not-using credits never get suggestions.
   const auto = indexPortfolio({ ...portfolio, credits: credits.map((item) => (item.name === "Resy" ? { ...item, mode: "auto" as const } : item)) });
   assert.ok(!creditSuggestions(auto, data, today).some((item) => item.credit.name === "Resy"));
+});
+
+test("credits marked used by hand are checked against the bank's statement credits", () => {
+  const use = (id: number, name: string, holdingId: number, periodKey: string, amountCents: number, usedOn: string, source: CreditUse["source"] = "manual"): CreditUse =>
+    ({ id, creditId: byName(name).id, holdingId, periodKey, amountCents, usedOn, recordedBy: "Harrison", source });
+  const portfolio = fixture([
+    use(1, "Resy", 11, "2026-Q4", 10000, "2026-10-20"), // credited the next day
+    use(2, "lululemon", 11, "2026-Q4", 7500, "2026-10-30"), // 3 days ago: still waiting
+    use(3, "Hilton", 12, "2026-Q4", 5000, "2026-10-05"), // a month ago, nothing posted
+    use(4, "Dell", 12, "2026-H2", 15000, "2026-09-01"), // Amex credited less than the full credit
+    use(5, "Uber One", 11, "2026", 9900, "2026-10-10", "plaid"), // accepted from a bank suggestion
+    use(6, "Walmart+", 13, "2026-11", 1295, "2026-11-01"), // Amex Gold has no Walmart+ credit: not tracked there
+  ]);
+  const data: CardPlaidData = {
+    cards: [card(10, 1), card(11, 2)],
+    transactions: [
+      tx(10, "2026-09-20", 10000, "Platinum Resy Credit"), // Q3: last quarter's credit
+      tx(10, "2026-10-21", 10000, "Platinum Resy Credit"),
+      tx(10, "2026-10-25", 200000, "AUTOPAY PAYMENT - THANK YOU"),
+      tx(10, "2026-10-26", 4000, "LULULEMON ATHLETICA", { pending: true, amountCents: -4000 }), // the purchase itself
+      tx(11, "2026-08-20", 9300, "Dell Statement Credit Benefit"),
+      tx(11, "2026-10-12", 5000, "SAKS CREDIT"),
+    ],
+  };
+  const found = creditConfirmations(portfolio, data, today);
+  const summary = [...found.values()].map((item) => [item.credit.name, item.status, item.recordedCents, item.postedCents, item.markedOn]);
+  assert.deepEqual(summary.sort((left, right) => String(left[0]).localeCompare(String(right[0]))), [
+    ["Dell", "confirmed", 15000, 9300, "2026-09-01"],
+    ["Hilton", "missing", 5000, 0, "2026-10-05"],
+    ["lululemon", "waiting", 7500, 0, "2026-10-30"],
+    ["Resy", "confirmed", 10000, 10000, "2026-10-20"],
+  ]);
+  const resy = found.get(`${byName("Resy").id}:11`)!;
+  assert.equal(resy.key, `${byName("Resy").id}:11:2026-Q4`);
+  assert.deepEqual(resy.postings.map((item) => item.date), ["2026-10-21"]);
+  assert.equal(CONFIRM_WAIT_DAYS, 10);
+
+  // A late posting turns "missing" into "confirmed"; a pending one counts too.
+  const later = { ...data, transactions: [...data.transactions, tx(11, "2026-11-01", 5000, "Hilton", { pending: true })] };
+  assert.equal(creditConfirmations(portfolio, later, today).get(`${byName("Hilton").id}:12`)!.status, "confirmed");
+
+  // Not checked while Plaid is still fetching the login's history, or for unlinked cards.
+  assert.equal(creditConfirmations(portfolio, { ...data, cards: [card(10, 1, { historyComplete: false })] }, today).size, 0);
+  assert.equal(creditConfirmations(portfolio, { ...data, cards: [] }, today).size, 0);
+  assert.equal(summarizeCardPlaid(portfolio, data, today).confirmations.size, 4);
 });
 
 test("payment status: statement due soon, paid, overdue", () => {

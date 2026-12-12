@@ -282,6 +282,34 @@ export function creditMatchScore(credit: Pick<Credit, "name">, transaction: Pick
 /** A statement credit is never much bigger than the credit itself; bigger is a refund. */
 const MAX_AMOUNT_RATIO = 2.5;
 
+/** The card product held on an account on a date (on a product-change day, the new one). */
+function holdingOn(portfolio: Portfolio, accountId: number, date: string) {
+  return portfolio.holdingsOf(accountId).findLast((item) => {
+    const end = portfolio.holdingEnd(item);
+    return item.startedOn <= date && (!end || end >= date);
+  }) || null;
+}
+
+/** Whether a transaction could be a statement credit at all (money in, not a payment or fee refund). */
+function couldBeCredit(transaction: CardTransaction) {
+  return transaction.amountCents > 0 && !isCardPayment(transaction) && !isAnnualFee(transaction);
+}
+
+/**
+ * The tracked credit of the card a money-in transaction best matches by text, no bigger than
+ * MAX_AMOUNT_RATIO × the credit. Each transaction belongs to at most one credit.
+ */
+function creditForPosting(portfolio: Portfolio, holding: Holding, transaction: CardTransaction) {
+  let best: { credit: Credit; score: number } | null = null;
+  for (const credit of portfolio.credits) {
+    if (credit.productId !== holding.productId || credit.mode !== "track") continue;
+    if (transaction.amountCents > credit.amountCents * MAX_AMOUNT_RATIO) continue;
+    const score = creditMatchScore(credit, transaction);
+    if (score > (best?.score ?? 0)) best = { credit, score };
+  }
+  return best?.credit ?? null;
+}
+
 export type CreditSuggestion = {
   /** Stable id for dismissals: transaction and credit. */
   key: string;
@@ -317,28 +345,18 @@ export function creditSuggestions(portfolio: Portfolio, data: CardPlaidData, tod
   const pendingUse = new Map<string, number>();
   const transactions = [...data.transactions].sort((left, right) => left.date.localeCompare(right.date) || left.id - right.id);
   for (const transaction of transactions) {
-    if (transaction.amountCents <= 0 || transaction.pending || isCardPayment(transaction) || isAnnualFee(transaction)) continue;
+    if (transaction.pending || !couldBeCredit(transaction)) continue;
     const card = cards.get(transaction.plaidAccountId);
     if (!card) continue;
     const date = parseDate(transaction.date);
     if (!date) continue;
     // Newest match: on a product-change day the old holding ends and the new one starts on that date.
-    const holding = portfolio.holdingsOf(card.accountId).findLast((item) => {
-      const end = portfolio.holdingEnd(item);
-      return item.startedOn <= transaction.date && (!end || end >= transaction.date);
-    });
+    const holding = holdingOn(portfolio, card.accountId, transaction.date);
     if (!holding) continue;
     const account = portfolio.account(holding.accountId);
-    let best: { credit: Credit; score: number } | null = null;
-    for (const credit of portfolio.credits) {
-      if (credit.productId !== holding.productId || credit.mode !== "track") continue;
-      if (transaction.amountCents > credit.amountCents * MAX_AMOUNT_RATIO) continue;
-      const score = creditMatchScore(credit, transaction);
-      if (score > (best?.score ?? 0)) best = { credit, score };
-    }
+    const credit = creditForPosting(portfolio, holding, transaction);
     // A dismissed match stays dismissed; the transaction doesn't fall through to another credit.
-    if (!best || handled.has(suggestionKey(transaction.id, best.credit.id))) continue;
-    const { credit } = best;
+    if (!credit || handled.has(suggestionKey(transaction.id, credit.id))) continue;
     if (!eligibleFor(credit).has(holding.id)) continue;
     const state = creditState(portfolio, credit, holding, today);
     if (state.kind === "off") continue;
@@ -359,6 +377,71 @@ export function creditSuggestions(portfolio: Portfolio, data: CardPlaidData, tod
   return suggestions;
 }
 
+// ---------- confirming credits marked used by hand ----------
+
+/** How long after a credit is marked used its statement credit may take to show up. */
+export const CONFIRM_WAIT_DAYS = 10;
+
+export type CreditConfirmation = {
+  /** Dismissals and React keys: credit, card product and period. */
+  key: string;
+  credit: Credit;
+  holding: Holding;
+  period: Period;
+  /**
+   * confirmed: the bank shows a matching statement credit in the period. waiting: marked used
+   * less than CONFIRM_WAIT_DAYS ago, nothing yet. missing: nothing posted since.
+   */
+  status: "confirmed" | "waiting" | "missing";
+  /** What's recorded as used this period (all sources). */
+  recordedCents: number;
+  /** What the bank credited for it, pending postings included. */
+  postedCents: number;
+  postings: CardTransaction[];
+  /** The latest day it was marked used by hand. */
+  markedOn: string | null;
+};
+
+export const confirmationKey = (creditId: number, holdingId: number, periodKey: string) => `${creditId}:${holdingId}:${periodKey}`;
+
+/**
+ * Checks credits marked used by hand (or imported) on linked cards against the statement
+ * credits the bank posted: for each tracked credit whose current period has a use that didn't
+ * come from Plaid, the matching money-in postings on that card in that period (each posting
+ * counts for the credit it best matches, as in suggestions). Uses accepted from a bank suggestion are confirmed by definition and skipped,
+ * as are cards whose older history Plaid is still fetching. Keyed by `${creditId}:${holdingId}`.
+ */
+export function creditConfirmations(portfolio: Portfolio, data: CardPlaidData, today: Date): Map<string, CreditConfirmation> {
+  const confirmations = new Map<string, CreditConfirmation>();
+  for (const card of data.cards) {
+    if (card.historyComplete === false) continue;
+    const postings = data.transactions.filter((transaction) => transaction.plaidAccountId === card.plaidAccountId && couldBeCredit(transaction));
+    for (const holding of portfolio.holdingsOf(card.accountId)) {
+      for (const credit of portfolio.credits) {
+        if (credit.productId !== holding.productId || credit.mode !== "track") continue;
+        const state = creditState(portfolio, credit, holding, today);
+        if (state.kind !== "used" && state.kind !== "partial") continue;
+        const byHand = state.uses.filter((use) => use.source !== "plaid");
+        if (!byHand.length) continue;
+        const from = isoDate(state.period.start);
+        const to = isoDate(state.period.end);
+        const matched = postings.filter((transaction) => transaction.date >= from && transaction.date <= to
+          && holdingOn(portfolio, card.accountId, transaction.date)?.id === holding.id
+          && creditForPosting(portfolio, holding, transaction)?.id === credit.id);
+        const postedCents = matched.reduce((total, transaction) => total + transaction.amountCents, 0);
+        const markedOn = byHand.map((use) => use.usedOn).filter((date): date is string => Boolean(date)).sort().at(-1) ?? null;
+        const marked = parseDate(markedOn);
+        const status = postedCents > 0 ? "confirmed" : marked && daysBetween(marked, today) < CONFIRM_WAIT_DAYS ? "waiting" : "missing";
+        confirmations.set(`${credit.id}:${holding.id}`, {
+          key: confirmationKey(credit.id, holding.id, state.period.key), credit, holding, period: state.period, status,
+          recordedCents: state.usedCents, postedCents, postings: matched, markedOn,
+        });
+      }
+    }
+  }
+  return confirmations;
+}
+
 // ---------- everything for one card ----------
 
 export type CardPlaidSummary = {
@@ -372,6 +455,8 @@ export type CardPlaidSummary = {
 export type CardPlaidView = {
   byAccount: Map<number, CardPlaidSummary>;
   suggestions: CreditSuggestion[];
+  /** Credits marked used by hand on linked cards, checked against the bank (`${creditId}:${holdingId}`). */
+  confirmations: Map<string, CreditConfirmation>;
   payments: { account: Account; payment: PaymentStatus }[];
 };
 
@@ -389,5 +474,5 @@ export function summarizeCardPlaid(portfolio: Portfolio, data: CardPlaidData, to
       suggestions: suggestions.filter((suggestion) => suggestion.holding.accountId === account.id),
     });
   }
-  return { byAccount, suggestions, payments: paymentsDue(portfolio, data, today) };
+  return { byAccount, suggestions, confirmations: creditConfirmations(portfolio, data, today), payments: paymentsDue(portfolio, data, today) };
 }

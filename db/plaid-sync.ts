@@ -22,8 +22,8 @@ import {
   type StoredUserFields,
   type SyncProduct,
 } from "@/app/lib/core/finance";
-import { todayInTimeZone } from "@/app/lib/core/reminders";
 import { decryptToken, getAccounts, noteItemError, plaid, PlaidApiError, syncItemAccounts, type PlaidAccount } from "./plaid";
+import { errorMessage, householdToday } from "./storage";
 
 /**
  * Pulls everything Plaid has for a bank login into Cardfolio's tables: accounts and their
@@ -54,7 +54,6 @@ export type ItemSyncResult = {
   skipped?: string;
 };
 
-const TIME_ZONE = process.env.REMINDER_TIME_ZONE || "America/New_York";
 const CHUNK = 500;
 const PAGE = 500;
 const MAX_SYNC_RESTARTS = 3;
@@ -63,7 +62,15 @@ const LEASE_MS = 5 * 60 * 1000;
 
 /** Today's date (YYYY-MM-DD) in the household's time zone, for snapshots. */
 export function syncDate() {
-  return isoDate(todayInTimeZone(TIME_ZONE));
+  return isoDate(householdToday());
+}
+
+/** A result with nothing synced yet. */
+function emptyResult(itemId: number, institutionName: string | null): ItemSyncResult {
+  return {
+    itemId, institutionName, ok: true, accounts: 0, products: {},
+    transactions: { added: 0, modified: 0, removed: 0, skipped: 0 }, holdings: 0, investmentTransactions: 0, transactionsStatus: null,
+  };
 }
 
 function chunks<T>(rows: T[], size = CHUNK) {
@@ -430,10 +437,7 @@ export async function syncItem(context: SyncContext, itemId: number, options: Sy
   if (!lease) {
     const { data } = await context.db.from("plaid_items").select("id, institution_name").eq("household_id", context.householdId).eq("id", itemId).maybeSingle();
     if (!data) throw new Response("That bank connection wasn't found", { status: 404 });
-    return {
-      itemId, institutionName: (data.institution_name as string | null) ?? null, ok: true, skipped: "already syncing", accounts: 0, products: {},
-      transactions: { added: 0, modified: 0, removed: 0, skipped: 0 }, holdings: 0, investmentTransactions: 0, transactionsStatus: null,
-    };
+    return { ...emptyResult(itemId, (data.institution_name as string | null) ?? null), skipped: "already syncing" };
   }
   try {
     return await syncLeasedItem(context, itemId, options);
@@ -446,10 +450,7 @@ async function syncLeasedItem(context: SyncContext, itemId: number, options: Syn
   const item = await loadSyncItem(context, itemId);
   const today = options.today || syncDate();
   const now = new Date().toISOString();
-  const result: ItemSyncResult = {
-    itemId, institutionName: item.institutionName, ok: true, accounts: 0, products: {},
-    transactions: { added: 0, modified: 0, removed: 0, skipped: 0 }, holdings: 0, investmentTransactions: 0, transactionsStatus: null,
-  };
+  const result = emptyResult(itemId, item.institutionName);
 
   let available: Set<SyncProduct>;
   try {
@@ -466,7 +467,7 @@ async function syncLeasedItem(context: SyncContext, itemId: number, options: Syn
     }
   } catch (error) {
     await noteItemError(context, item.id, error);
-    return { ...result, ok: false, error: error instanceof Error ? error.message : "Couldn't reach the bank" };
+    return { ...result, ok: false, error: errorMessage(error, "Couldn't reach the bank") };
   }
 
   const wanted = options.products ?? ALL_SYNC_PRODUCTS;
@@ -493,7 +494,7 @@ async function syncLeasedItem(context: SyncContext, itemId: number, options: Syn
       result.products[product] = "error";
       result.ok = false;
       failed = true;
-      result.error = error instanceof Error ? error.message : `Couldn't sync ${product}`;
+      result.error = errorMessage(error, `Couldn't sync ${product}`);
       if (error instanceof PlaidApiError) {
         errorCode = error.code;
         if (RECONNECT_ERRORS.has(error.code)) { await noteItemError(context, item.id, error); return result; }
@@ -527,10 +528,7 @@ export async function syncHousehold(context: SyncContext, options: Omit<SyncOpti
     try {
       results.push(await syncItem(context, id as number, { ...options, snapshots: false }));
     } catch (error) {
-      results.push({
-        itemId: id as number, institutionName: null, ok: false, error: error instanceof Error ? error.message : "Sync failed",
-        accounts: 0, products: {}, transactions: { added: 0, modified: 0, removed: 0, skipped: 0 }, holdings: 0, investmentTransactions: 0, transactionsStatus: null,
-      });
+      results.push({ ...emptyResult(id as number, null), ok: false, error: errorMessage(error, "Sync failed") });
     }
   }
   const snapshots = await writeSnapshots(context, options.today || syncDate());

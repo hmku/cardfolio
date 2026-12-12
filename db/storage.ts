@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { createClient } from "@supabase/supabase-js";
+import { todayInTimeZone } from "../app/lib/core/reminders.ts";
 
 type MembershipRole = "owner" | "member";
 
@@ -12,6 +13,14 @@ export type HouseholdContext = {
   hideInvestments: boolean;
   user: User;
 };
+
+/** The household's time zone, for "today" in reminders, snapshots and exports. */
+const TIME_ZONE = process.env.REMINDER_TIME_ZONE || "America/New_York";
+
+/** Today's date in the household's time zone (local noon, the convention in dates.ts). */
+export function householdToday(now = new Date()) {
+  return todayInTimeZone(TIME_ZONE, now);
+}
 
 function requiredEnv(name: string) {
   const value = process.env[name];
@@ -152,10 +161,28 @@ export async function inviteMember(context: HouseholdContext, rawEmail: unknown)
   if (error) throw error;
 }
 
+/** A request's JSON body (an object), or a 400 when it isn't one. */
+export async function readJson<T extends object>(request: Request): Promise<T> {
+  const body: unknown = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Response("That request wasn't valid", { status: 400 });
+  return body as T;
+}
+
+/** A positive whole-number row id from a request body, or null for anything else. */
+export function positiveId(value: unknown) {
+  const id = typeof value === "string" && value.trim() ? Number(value) : value;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/** The message of a thrown Error or Supabase error object (which isn't an Error), else `fallback`. */
+export function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error) return error.message || fallback;
+  return typeof error === "object" && error && "message" in error && error.message ? String(error.message) : fallback;
+}
+
 export async function errorResponse(error: unknown, fallback: string) {
   if (error instanceof Response) {
     return Response.json({ error: (await error.text()) || error.statusText || fallback }, { status: error.status });
   }
-  const message = error instanceof Error ? error.message : typeof error === "object" && error && "message" in error ? String(error.message) : fallback;
-  return Response.json({ error: message }, { status: 500 });
+  return Response.json({ error: errorMessage(error, fallback) }, { status: 500 });
 }

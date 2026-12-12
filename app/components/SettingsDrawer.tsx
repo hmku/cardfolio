@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import { creditKeywords, matchKeywordList } from "../lib/core/card-plaid";
 import { CADENCE_LABELS } from "../lib/core/credits";
 import { exportTables, toCsv } from "../lib/core/export";
 import { personCode, shortName, type Cadence, type Credit, type Kind, type Person, type Portfolio, type Product } from "../lib/core/model";
@@ -116,6 +117,50 @@ function DollarInput({ label, value, onChange, onBlur, placeholder }: { label: s
   );
 }
 
+const MONTH_NAMES = Array.from({ length: 12 }, (_, index) => new Date(2000, index, 1, 12).toLocaleString("en-US", { month: "long" }));
+
+/**
+ * A credit's bank keywords and, for a monthly credit, a different amount in one month (Uber
+ * Cash: $35 in December). The data allows an amount for every month; this edits the first.
+ */
+function CreditMatching({ credit, onSave }: { credit: Credit; onSave: Props["onSaveCredit"] }) {
+  const overrides = Object.entries(credit.amountOverrides ?? {}).filter(([, cents]) => cents);
+  const [month, cents] = overrides[0] ?? ["", 0];
+  const [draft, setDraft, reset] = useSyncedDraft({ keywords: credit.matchKeywords ?? "", month: String(month), amount: cents ? toDollarsInput(cents) : "" });
+  const builtIn = creditKeywords({ name: credit.name }).phrases;
+  const saveKeywords = () => {
+    const next = matchKeywordList(draft.keywords).join(", ");
+    setDraft({ ...draft, keywords: next });
+    if (next !== matchKeywordList(credit.matchKeywords).join(", ")) void onSave(credit.id, { matchKeywords: next || null }).then((ok) => { if (!ok) reset(); });
+  };
+  const saveMonth = (nextMonth: string, amount: string) => {
+    const amountCents = toCents(amount);
+    const next = nextMonth && amountCents > 0 ? { [Number(nextMonth)]: amountCents } : null;
+    setDraft({ ...draft, month: nextMonth, amount });
+    if (JSON.stringify(next) !== JSON.stringify(month && cents ? { [Number(month)]: cents } : null)) {
+      void onSave(credit.id, { amountOverrides: next }).then((ok) => { if (!ok) reset(); });
+    }
+  };
+  return (
+    <div className={`credit-extra ${credit.cadence === "monthly" ? "with-month" : ""}`}>
+      <input aria-label={`Extra bank words for ${credit.name}, comma-separated`} value={draft.keywords}
+        placeholder={`Extra bank words, comma-separated${builtIn.length ? ` (already: ${builtIn.join(", ")})` : ""}`}
+        title="Words in the bank's description of this statement credit, in addition to the built-in ones. Separate phrases with commas."
+        onChange={(event) => setDraft({ ...draft, keywords: event.target.value })} onBlur={saveKeywords} />
+      {credit.cadence === "monthly" && (
+        <>
+          <select aria-label={`Month when ${credit.name} is a different amount`} value={draft.month} onChange={(event) => saveMonth(event.target.value, draft.amount)}>
+            <option value="">Same every month</option>
+            {MONTH_NAMES.map((name, index) => <option key={name} value={String(index + 1)}>{name} amount</option>)}
+          </select>
+          {draft.month && <DollarInput label={`${credit.name} amount in ${MONTH_NAMES[Number(draft.month) - 1]} in dollars`} value={draft.amount} placeholder="0"
+            onChange={(amount) => setDraft({ ...draft, amount })} onBlur={() => saveMonth(draft.month, draft.amount)} />}
+        </>
+      )}
+    </div>
+  );
+}
+
 function CreditRow({ credit, onSave, onDelete }: { credit: Credit; onSave: Props["onSaveCredit"]; onDelete: Props["onDeleteCredit"] }) {
   const [draft, setDraft, reset] = useSyncedDraft({ name: credit.name, amount: toDollarsInput(credit.amountCents) });
   const saveText = () => {
@@ -140,6 +185,7 @@ function CreditRow({ credit, onSave, onDelete }: { credit: Credit; onSave: Props
       </select>
       <TrackingSelect label={`How ${credit.name} is tracked`} value={trackingOf(credit)} onChange={(value) => void onSave(credit.id, trackingPatch(value))} />
       <ConfirmButton className="btn small danger credit-delete" label={`Delete ${credit.name}`} onConfirm={() => void onDelete(credit.id)} />
+      <CreditMatching credit={credit} onSave={onSave} />
     </div>
   );
 }

@@ -289,6 +289,11 @@ looks as before):
   come from a short alias list (Uber vs Uber One, airline, digital entertainment, Fine Hotels,
   CLEAR, Walmart+…) or the credit's own name without generic words. Nothing is recorded
   without a tap. Dismissals are remembered in that browser.
+- **Credit confirmations**: a credit checked off by hand on a linked card is checked against
+  the statement credits the bank posted in that period (the same matching as suggestions).
+  The credit's box shows whether the bank confirmed it (and how much it credited), is still
+  waiting (marked under 10 days ago), or never posted; a credit that never posted shows in
+  To do ("CHECK") until it posts or is dismissed.
 - **Annual fees**: the latest "ANNUAL FEE"/"MEMBERSHIP FEE" charge in the last ~13 months
   (and a matching refund) in the drawer and on the keep-or-close review ("fee posted Oct 3:
   $695").

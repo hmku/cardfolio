@@ -34,15 +34,13 @@ done and move them to **Done** with the date.
       Airline fee $200/yr, Digital entertainment $25/mo, Uber Cash $15/mo, Uber One $120/yr,
       Walmart+ $12.95/mo, CLEAR $209/yr, Oura $200/yr, Equinox $300/yr. Delete any you won't
       use in Settings → Card types and credits, or mark them not enrolled per card.
-- [ ] **Set Uber Cash's December amount** once migration `20261212000203` is applied: Settings →
+- [ ] **Set Uber Cash's December amount**: Settings →
       Card types and credits → Amex Platinum → Uber Cash → in the select under it pick
       "December amount" and enter 35. December then counts $35 (a $15 use shows as partly
       used). Do the same for any other monthly credit that changes in one month.
-- [ ] **Apply the credit migrations** `20261212000201_credit_dismissals.sql`,
-      `20261212000202_credit_match_keywords.sql` and `20261212000203_credit_amount_overrides.sql`.
-      Until then dismissals stay per browser and the new Settings fields don't save. Afterwards,
-      open Cardfolio once in each browser that dismissed suggestions (Harrison's and Sophia's
-      phones and computers): its old list moves into the shared table on that first load.
+- [ ] **Open Cardfolio once in each browser** that dismissed credit suggestions (Harrison's and
+      Sophia's phones and computers): its old dismissed list moves into the shared table on that
+      first load.
 - [ ] Stop editing the tracker, credits and stats tabs of the Google Sheet once the app is
       the source of truth.
 - [ ] **Monarch Money leftovers** from the 2026-11-01 manual cleanup:
@@ -59,12 +57,6 @@ done and move them to **Done** with the date.
   - Until there's a real sync, rename and close Monarch accounts by hand whenever a card
     opens, changes product or closes in Cardfolio.
 
-- [ ] **Apply migrations `20261212000301`–`20261212000303`** (transfers, manual account
-      `archived_at`, `cardfolio_apply_rule`) before deploying the matching code: Transactions and
-      Cash flow read `transactions.transfer_transaction_id`, Accounts reads
-      `manual_accounts.archived_at`, and "Apply to past" calls `cardfolio_apply_rule`. The first
-      sync after that links past card payments/transfers too (the matcher reads all unlinked ones).
-
 ## Optional setup
 
 - [ ] **Google Sheet copy**: create a Google Cloud service account with the Sheets API,
@@ -74,11 +66,8 @@ done and move them to **Done** with the date.
 
 ## Review follow-ups
 
-- [ ] **Apply migrations** `20261212000101_update_account.sql` (card edits as one transaction)
-      and `20261212000102_plaid_soft_disconnect.sql` (disconnect keeps history) to Supabase
-      before deploying the code that calls them: editing a card and disconnecting a bank fail
-      until they're applied. Then edit a card (e.g. move it to the other cardholder and back)
-      and check its numbers.
+- [ ] **Try a card edit** (move a card to the other cardholder and back) and check its
+      numbers; card edits now go through `cardfolio_update_account`.
 - [ ] Disconnected logins' accounts still show on Accounts (no balance, "Last synced" from
       before) and in the Investments account picker. Decide: hide them there, or show a
       "Disconnected" tag (`BankAccount.disconnectedAt`, `BankLogin.removedAt`). There's no way
@@ -115,11 +104,6 @@ done and move them to **Done** with the date.
   - [ ] Check OAuth banks (Chase, Capital One, Citi…) on the iPhone home-screen app: Link may
         need a `redirect_uri` registered in the Plaid dashboard for that.
 - [ ] **Finance backbone follow-ups** (built 2026-11-02 on branch `claude/gracious-mccarthy-z3tj8l`):
-  - [ ] Check in Plaid's dashboard (Developers → Webhooks/Logs) that webhook deliveries to
-        `/api/plaid/webhook` return 200 once real logins are connected.
-  - [ ] Check the second cron (`/api/cron/sync`, 10:00 UTC) shows in Vercel → Settings → Cron
-        Jobs and that `maxDuration = 300` is allowed on the plan (Hobby with Fluid compute allows
-        300s; otherwise lower it in `app/api/cron/sync/route.ts` and `app/api/plaid/sync/route.ts`).
   - [ ] Add the manual account "Edgar Street Capital": Accounts tab → "+ Add a manual
         account", kind Private investment, Asset, current value, owner. It then shows on
         Investments as one position. Update the value there whenever a statement arrives
@@ -225,6 +209,10 @@ done and move them to **Done** with the date.
       history.
 
 ## Done
+- 2026-12-12: Applied migrations `20261212000101`–`20261212000303` (card edits, soft
+  disconnect, shared credit dismissals, credit keywords and monthly amounts, transfers, manual
+  account `archived_at`, `cardfolio_apply_rule`). Checked: the 10:00 UTC sync cron and Plaid
+  webhooks run (both Amex logins synced 2026-12-12), so `maxDuration = 300` is accepted.
 - 2026-12-12: Review follow-ups (server): editing a card is one Postgres transaction
   (`cardfolio_update_account`, also when moving it to the other cardholder); the reminder cron
   reads logins from `plaid_items` (`loadServerBankLogins`), so it knows each login's history

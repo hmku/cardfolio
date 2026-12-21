@@ -209,6 +209,9 @@ done and move them to **Done** with the date.
       history.
 
 ## Done
+- 2026-12-21: Added `.claude/settings.json` allowing the Supabase MCP tools (`execute_sql`,
+  `apply_migration` and read-only ones) without a permission prompt in Claude Code sessions.
+  Supabase itself may still ask to confirm destructive SQL.
 - 2026-12-12: Applied migrations `20261212000101`–`20261212000303` (card edits, soft
   disconnect, shared credit dismissals, credit keywords and monthly amounts, transfers, manual
   account `archived_at`, `cardfolio_apply_rule`). Checked: the 10:00 UTC sync cron and Plaid

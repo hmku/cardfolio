@@ -205,7 +205,7 @@ const PRODUCT_CHANGE_NOTE = /^(downgraded|upgraded) to (.+)$/i;
 function changeTarget(closedHow: string) {
   const match = PRODUCT_CHANGE_NOTE.exec(closedHow);
   if (!match) return null;
-  const text = match[2].toLowerCase().replace(/\b(hk|sl)\d+\b/g, "").replace(/\s+/g, " ").trim();
+  const text = match[2].toLowerCase().replace(/\b[a-z]{2}\d+\b/g, "").replace(/\s+/g, " ").trim();
   const slug = normalizeSlug(text);
   const known = Object.keys(PRODUCT_CATALOG).find((key) => key === slug) || Object.keys(PRODUCT_CATALOG).find((key) => key.endsWith(slug));
   return { direction: match[1].toLowerCase() === "downgraded" ? "downgrade" as const : "upgrade" as const, slug: known || slug };

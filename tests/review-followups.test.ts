@@ -73,24 +73,24 @@ test("the reminder cron's card data uses the logins it's given and skips disconn
 });
 
 test("re-inviting someone who already signed in leaves them a member", async () => {
-  assert.equal(isMember([{ email: "Sophia@Example.com " }], "sophia@example.com"), true);
-  assert.equal(isMember([{ email: null }, { email: "a@b.c" }], "sophia@example.com"), false);
+  assert.equal(isMember([{ email: "Sam@Example.com " }], "sam@example.com"), true);
+  assert.equal(isMember([{ email: null }, { email: "a@b.c" }], "sam@example.com"), false);
 
   const context = (members: { email: string }[]) => {
     const fake = fakeDb((table) => (table === "household_members" ? { data: members, error: null } : { data: null, error: null }));
     return { ...fake, context: { db: fake.db, householdId: "h", role: "owner", hideInvestments: false, user: { id: "u" } } as unknown as HouseholdContext };
   };
-  const member = context([{ email: "sophia@example.com" }]);
-  const thrown = await inviteMember(member.context, " Sophia@example.com").then(() => null, (error: unknown) => error);
+  const member = context([{ email: "sam@example.com" }]);
+  const thrown = await inviteMember(member.context, " Sam@example.com").then(() => null, (error: unknown) => error);
   assert.ok(thrown instanceof Response);
   assert.equal(thrown.status, 409);
-  assert.match(await thrown.text(), /sophia@example\.com is already a member/);
+  assert.match(await thrown.text(), /sam@example\.com is already a member/);
   assert.equal(member.requests.some((request) => request.table === "household_invitations"), false, "the accepted invitation isn't reset");
 
-  const newcomer = context([{ email: "harrison@example.com" }]);
-  await inviteMember(newcomer.context, "sophia@example.com");
+  const newcomer = context([{ email: "alex@example.com" }]);
+  await inviteMember(newcomer.context, "sam@example.com");
   const upsert = newcomer.requests.find((request) => request.table === "household_invitations");
-  assert.ok(upsert?.calls[0].startsWith('upsert({"household_id":"h","email":"sophia@example.com"'));
+  assert.ok(upsert?.calls[0].startsWith('upsert({"household_id":"h","email":"sam@example.com"'));
 });
 
 test("investment transactions Plaid stops returning are deleted, only inside what it answered for", () => {

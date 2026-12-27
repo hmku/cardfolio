@@ -4,7 +4,7 @@
  * Writes a single SQL transaction you can paste into the Supabase SQL editor
  * or run with psql. Nothing is sent anywhere by this script.
  *
- *   npm run db:import-sheet -- --snapshot data/sheet-snapshot.json > import.sql
+ *   npm run db:import-sheet -- --snapshot my-sheet.json > import.sql
  *   npm run db:import-sheet -- --tracker tracker.csv --credits credits.csv > import.sql
  *
  * Options:

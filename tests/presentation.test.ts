@@ -100,7 +100,7 @@ test("formatMoney shows whole dollars or two decimals, with the sign before the 
 
 test("last digits are 4 or 5 numbers", () => {
   assert.equal(isLast4("1234"), true);
-  assert.equal(isLast4("11111"), true);
+  assert.equal(isLast4("32550"), true);
   assert.equal(isLast4("12"), false);
   assert.equal(isLast4("123456"), false);
   assert.equal(isLast4("12a4"), false);

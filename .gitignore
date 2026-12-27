@@ -43,3 +43,7 @@ next-env.d.ts
 /outputs/
 /work/
 import.sql
+# Real household exports stay out of this public repo.
+/data/
+my-sheet.*
+card-last-digits.csv

@@ -197,11 +197,11 @@ amount, frequency and a used count like `7/8`. Short names it knows are listed i
 `PRODUCT_CATALOG` in `app/lib/core/sheet-import.ts`. If your sheet is laid out differently,
 adapt that file or add cards by hand.
 
-`data/sheet-snapshot.json` is a frozen copy of the original sheet from 2026-09-29. The app
-never reads it; the tests use it as sample data.
+`tests/fixtures/sample-sheet.json` is a made-up household in the same layout, used by the tests.
+Keep your own exports out of the repo.
 
 ```bash
-npm run db:import-sheet -- --snapshot data/sheet-snapshot.json > import.sql
+npm run db:import-sheet -- --snapshot my-sheet.json > import.sql
 # or, from fresh CSV downloads of each tab (File → Download → CSV):
 npm run db:import-sheet -- --tracker tracker.csv --credits credits.csv > import.sql
 ```

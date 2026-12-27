@@ -6,7 +6,7 @@ type LabeledAccount = Pick<BankAccount, "cardAccountId" | "institutionName" | "n
 
 /**
  * A bank account linked to a Cardfolio card is named after the card: "biz plat HK9" for lists,
- * "Amex Business Platinum HK9 ··1001" with `full` (headings, dropdowns, drawers). Other accounts use
+ * "Amex Business Platinum HK9 ··2110" with `full` (headings, dropdowns, drawers). Other accounts use
  * Plaid's name and last digits: "Plaid Checking ··1234", with the institution in front with `full`
  * ("Chase Plaid Checking ··1234") unless the name already starts with it.
  */
@@ -28,8 +28,8 @@ export function maskText(digits: string | null | undefined) {
 }
 
 /**
- * A Cardfolio card with its last digits: "biz plat HK7 ··11111", or with `full`
- * "Amex Business Platinum HK7 ··11111" (pickers, tooltips).
+ * A Cardfolio card with its last digits: "biz plat HK7 ··32550", or with `full`
+ * "Amex Business Platinum HK7 ··32550" (pickers, tooltips).
  */
 export function cardLabel(portfolio: Portfolio, holding: Holding, options: { full?: boolean } = {}) {
   const mask = maskText(holding.last4);

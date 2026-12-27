@@ -11,7 +11,7 @@ import { dueItems } from "../app/lib/core/stats.ts";
 import { loadPortfolio, saveCredit } from "../app/lib/data.ts";
 
 const today = new Date(2026, 8, 28, 12); // Monday and two days before quarterly expiry.
-const snapshot = JSON.parse(readFileSync(new URL("../data/sheet-snapshot.json", import.meta.url), "utf8"));
+const snapshot = JSON.parse(readFileSync(new URL("./fixtures/sample-sheet.json", import.meta.url), "utf8"));
 const data = planToPortfolioData(planSheetImport(snapshot.tracker, snapshot.credits, today));
 const portfolio = indexPortfolio(data);
 const credit = portfolio.credits.find((item) => item.name === "Hilton")!;

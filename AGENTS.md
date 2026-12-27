@@ -10,12 +10,24 @@
 
 Update it in the same commit as the related change.
 
+## This repo is public: no household data in it
+
+Real data lives only in Supabase. Never commit card or account records, who holds which card,
+account digits, balances, bank descriptions with a place or date, spreadsheet ids, or sign-in
+emails, including in tests, comments, docs and commit messages. Tests use the made-up household
+in `tests/fixtures/sample-sheet.json` ("Alex" and "Sam"). Private follow-ups and the test
+sign-in are rows in `private.notes`, which only the Supabase connector and SQL editor can read:
+
+```sql
+select body from private.notes where key = 'todo'; -- also: 'test-login'
+```
+
 ## Project basics
 
 - Next.js app on Vercel (project `cardfolio`, team `hku-projects`), Supabase for auth and
   Postgres (project `ylrkwnqrmuxlzouziabz`). Production: https://cardfolio.harrisonku.com.
 - Business logic lives in framework-free TypeScript under `app/lib/core/` and is tested in
-  `tests/core.test.ts` against `data/sheet-snapshot.json`.
+  `tests/core.test.ts` against the made-up `tests/fixtures/sample-sheet.json`.
 - The browser reads and writes Supabase directly under row-level security; server routes
   in `app/api/` handle membership, invites, push reminders and exports.
 - Schema changes go in a new file in `supabase/migrations/` (never edit applied ones), each
@@ -36,7 +48,7 @@ Update it in the same commit as the related change.
 
 ## Testing on production
 
-A test member, `the test account`, can sign in to https://cardfolio.harrisonku.com. It sees
+A test member (its email is `private.notes` key `test-login`) can sign in to https://cardfolio.harrisonku.com. It sees
 and can edit the household's real data, except investment accounts (`hide_investments` is set
 for it): only read unless the owner asks for a change, and undo
 anything you change.

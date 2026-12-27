@@ -64,7 +64,7 @@ test("withLiveEnd ends a copy of the series on today's live value", () => {
 
 test("splitMask keeps an account's last digits apart from its name", () => {
   assert.deepEqual(splitMask("Plaid Checking ··1234"), { name: "Plaid Checking", mask: "··1234" });
-  assert.deepEqual(splitMask("biz plat HK7"), { name: "biz plat HK7", mask: "" });
+  assert.deepEqual(splitMask("biz plat AK7"), { name: "biz plat AK7", mask: "" });
   assert.deepEqual(splitMask("··1234"), { name: "··1234", mask: "" });
 });
 
@@ -185,10 +185,10 @@ test("transactions CSV: signed amounts, short account names and safe text", () =
   const csv = transactionsCsv([
     { date: "2026-11-03", merchantName: "Uber", name: "UBER TRIP", categoryId: 7, plaidAccountId: 2, amountCents: -1_850, notes: "to airport\nlate", excluded: false },
     { date: "2026-11-01", merchantName: null, name: "PAYROLL", categoryId: null, plaidAccountId: 1, amountCents: 300_000, notes: null, excluded: true },
-  ], { category: (id) => (id === 7 ? "Transportation" : ""), account: (id) => (id === 2 ? "biz plat HK9" : "Checking ··1234") });
+  ], { category: (id) => (id === 7 ? "Transportation" : ""), account: (id) => (id === 2 ? "biz plat AK9" : "Checking ··1234") });
   assert.equal(csv, [
     "Date,Merchant,Description,Category,Account,Amount,Notes,Excluded",
-    '2026-11-03,Uber,UBER TRIP,Transportation,biz plat HK9,-18.50,"to airport\nlate",no',
+    '2026-11-03,Uber,UBER TRIP,Transportation,biz plat AK9,-18.50,"to airport\nlate",no',
     "2026-11-01,PAYROLL,PAYROLL,,Checking ··1234,3000.00,,yes",
     "",
   ].join("\r\n"));

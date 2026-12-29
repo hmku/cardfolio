@@ -732,3 +732,15 @@ p.hint.pad { margin: 0; border-top: 1px solid var(--line-soft); }
 .sub-row td, .sub-row td.sticky { background: var(--surface-2); color: var(--muted); }
 .holding-account { padding-left: 18px; display: block; white-space: normal; max-width: 260px; }
 @media (max-width: 600px) { .holding-toggle, .holding-account { max-width: 160px; } }
+
+/* Churning tab: search hits and their conversations. Comment text keeps its line breaks. */
+.churn-hit { display: grid; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line-soft); min-width: 0; }
+.churn-hit:last-child { border-bottom: 0; }
+.churn-hit p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.churn-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; justify-content: space-between; }
+.churn-meta span, .churn-comment small, .churn-hit .churn-parent { color: var(--muted); font-size: 12px; }
+.churn-hit .churn-parent { border-left: 2px solid var(--line); padding-left: 8px; }
+.churn-comment { border-left: 2px solid var(--line); padding: 2px 0 2px 10px; min-width: 0; }
+.churn-comment.requested { border-left-color: var(--info); background: var(--info-bg); border-radius: 0 8px 8px 0; }
+.churn-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.churn-actions a.btn { text-decoration: none; }

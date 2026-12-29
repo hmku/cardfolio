@@ -221,6 +221,28 @@ How the importer reads the sheet:
   sheet counts fewer cards than are eligible, cards that were already closed or changed
   (then the newest) are marked not enrolled. Check these once after importing.
 
+## Churning tab (optional)
+
+A private, searchable copy of the last year of r/churning. `/api/cron/churning` runs hourly
+(`vercel.json`) and reads Reddit's official API: new posts, threads that are due (active ones
+hourly, old ones monthly or when their comment count goes up), and once a day every stored item
+again, so edits and deletions are followed. Each run stops after about four minutes and the next
+one continues, so the first load takes several hours. Without the keys below it does nothing.
+
+1. At reddit.com/prefs/apps use a "script" app. In Vercel add `REDDIT_CLIENT_ID`,
+   `REDDIT_CLIENT_SECRET` and `REDDIT_USER_AGENT` (Production), then redeploy.
+2. The Churning tab shows how much is stored and when the last complete update was.
+
+The data sits in the `churning` schema, closed to every API role. The server uses the
+`public.churning_*` functions, which only `service_role` can run; every signed-in household
+member can search through `/api/churning`. Agents use the Supabase connector:
+
+```sql
+select * from churning.search('ink "lifetime language"', days => 90);
+select * from churning.thread('t1_abc123');
+select value from churning.meta where key = 'updated';
+```
+
 ## Reminders
 
 Settings → Notifications turns on notifications for the device you're using (each phone or

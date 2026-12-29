@@ -20,6 +20,7 @@ import { SettingsDrawer, type Membership } from "./SettingsDrawer";
 import { GettingStarted } from "./GettingStarted";
 import { AccountsPage } from "./AccountsPage";
 import { CashFlowPage } from "./CashFlowPage";
+import { ChurningPage } from "./ChurningPage";
 import type { FinancePageProps } from "./FinanceShared";
 import { InvestmentsPage } from "./InvestmentsPage";
 import { TransactionsPage } from "./TransactionsPage";
@@ -31,7 +32,7 @@ import { money, recentDate } from "../lib/presentation/format";
 /** `userId` keys the session: token refreshes don't reload anything (API calls read the latest token). */
 type Props = { db: SupabaseClient; userId: string; onSignOut: () => Promise<void> };
 type FinanceView = "transactions" | "cashflow" | "investments" | "accounts";
-type View = "cards" | "credits" | FinanceView;
+type View = "cards" | "credits" | "churning" | FinanceView;
 // Top-level tabs. Cards and Credits share the to-do list and search; each finance tab is its own page component.
 const TABS: { view: View; label: string }[] = [
   { view: "cards", label: "Cards" },
@@ -40,6 +41,7 @@ const TABS: { view: View; label: string }[] = [
   { view: "cashflow", label: "Cash flow" },
   { view: "investments", label: "Investments" },
   { view: "accounts", label: "Accounts" },
+  { view: "churning", label: "Churning" },
 ];
 const FINANCE_PAGES: Record<FinanceView, (props: FinancePageProps) => ReactNode> = {
   transactions: TransactionsPage,
@@ -337,7 +339,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
   const menuState = menu ? creditState(portfolio, menu.target.credit, menu.target.holding, today) : null;
   const selectedAccount = panel?.kind === "account" && panel.id !== null ? portfolio.account(panel.id) : undefined;
   const selectedCurrent = selectedAccount ? portfolio.current(selectedAccount.id) : undefined;
-  const FinancePage = prefs.view === "cards" || prefs.view === "credits" ? null : FINANCE_PAGES[prefs.view];
+  const FinancePage = prefs.view === "cards" || prefs.view === "credits" || prefs.view === "churning" ? null : FINANCE_PAGES[prefs.view];
 
   async function saveAccount(draft: data.AccountDraft, newProduct: data.ProductDraft | null, message?: string) {
     const problem = data.validateDraft(draft);
@@ -376,7 +378,7 @@ export function Portfolio({ db, userId, onSignOut }: Props) {
         ))}
       </nav>
 
-      {FinancePage ? (
+      {prefs.view === "churning" ? <main className="portfolio-views"><ChurningPage api={api} /></main> : FinancePage ? (
         <main className="portfolio-views">
           <FinancePage context={financeContext} portfolio={portfolio} notify={settingsNotify} onOpenSettings={() => setPanel({ kind: "settings" })}
             transactionFilters={transactionFilters} onTransactionFilters={setTransactionFilters}

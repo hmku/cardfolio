@@ -8,6 +8,10 @@ go in Supabase instead: `select body from private.notes where key = 'todo'` (see
 
 ## Needs the owner
 
+- [ ] **Turn on the Churning tab**: add `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` and
+      `REDDIT_USER_AGENT` in Vercel (Production) and redeploy (README → Churning tab). Check that
+      Reddit accepts requests from Vercel: the tab shows the latest problem if it doesn't.
+      After a week of good runs, retire the Mac job in the churning-search repo.
 - [ ] **Turn on reminders** on each device (Settings → Reminders → Turn on, then Send a test).
       On iPhone, add the site to the home screen first and turn it on from there. The other member too.
 - [ ] **Check the Amex Platinum credits** (added 2026-09-29 from public 2026 benefit lists; the
@@ -173,6 +177,8 @@ go in Supabase instead: `select body from private.notes where key = 'todo'` (see
       history.
 
 ## Done
+- 2026-12-28: Churning tab: hourly r/churning loader (`db/churning.ts`, `db/reddit.ts`), search API
+  and page, migrations `20261227000002`–`20261227000003` (applied).
 - 2026-12-27: Took household data out of this public repo. The sheet snapshot is gone (everything
   in it is in Supabase), tests use a made-up household (`tests/fixtures/sample-sheet.json`), and
   private follow-ups moved to `private.notes` in Supabase (migration `20261227000001`).

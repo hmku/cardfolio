@@ -177,6 +177,9 @@ go in Supabase instead: `select body from private.notes where key = 'todo'` (see
       history.
 
 ## Done
+- 2027-01-01: Fine Hotels checks recognize Amex's new "Platinum Lodging Credit" wording; annual fee
+  (and other card) reviews come first in To do and reminders; "Track quietly" credits no longer
+  make "hasn't posted" checks.
 - 2026-12-28: Churning tab: hourly r/churning loader (`db/churning.ts`, `db/reddit.ts`), search API
   and page, migrations `20261227000002`–`20261227000003` (applied).
 - 2026-12-27: Took household data out of this public repo. The sheet snapshot is gone (everything

@@ -234,9 +234,10 @@ const CREDIT_ALIASES: { test: RegExp; phrases: string[]; unless?: string[]; exac
   { test: /uber/i, phrases: ["uber"], unless: ["uber one"] },
   { test: /digital\s+entertainment|entertainment/i, phrases: ["digital entertainment", "entertainment credit"] },
   { test: /airline/i, phrases: ["airline"] },
-  // Amex posts the Platinum's Fine Hotels credit as "Platinum Hotel Credit" (and older ones as
+  // Amex posts the Platinum's Fine Hotels credit as "Platinum Lodging Credit" (since December
+  // 2026), before that as "Platinum Hotel Credit" (and older ones as
   // "AMEX Fine Hotels andAmexTravel.com").
-  { test: /fine\s+hotels|\bfhr\b|hotel\s+collection/i, phrases: ["fine hotels", "fhr", "hotel collection", "amex travel hotel", "hotel credit"] },
+  { test: /fine\s+hotels|\bfhr\b|hotel\s+collection/i, phrases: ["fine hotels", "fhr", "hotel collection", "amex travel hotel", "hotel credit", "lodging credit"] },
   { test: /hilton/i, phrases: ["hilton"], exact: ["hilton"] },
   { test: /walmart/i, phrases: ["walmart"] },
   { test: /clear/i, phrases: ["clear", "clearme", "clear plus"] },
@@ -501,7 +502,8 @@ export type CreditConfirmation = {
    */
   status: "confirmed" | "waiting" | "missing";
   /**
-   * Whether a "missing" credit belongs in To do as a Check. Not when every use marked by hand
+   * Whether a "missing" credit belongs in To do as a Check. Not when the credit is tracked
+   * quietly (Remind off: never in To do), nor when every use marked by hand
    * is an undated sheet import in a period that began before the import: the sheet only said
    * the credit was used, so there's nothing to check against.
    */
@@ -529,7 +531,7 @@ function confirmationFor(credit: Credit, holding: Holding, period: Period, uses:
   const status = postedCents > 0 ? "confirmed" : daysBetween(waitFrom, today) < CONFIRM_WAIT_DAYS ? "waiting" : "missing";
   return {
     key: confirmationKey(credit.id, holding.id, period.key), credit, holding, period, status,
-    needsCheck: status === "missing" && !byHand.every((use) => importedAfterStart(use, period)),
+    needsCheck: status === "missing" && credit.remind && !byHand.every((use) => importedAfterStart(use, period)),
     recordedCents: uses.reduce((total, use) => total + use.amountCents, 0), postedCents, postings, markedOn,
   };
 }

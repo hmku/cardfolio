@@ -139,7 +139,7 @@ test("partial uses and opt-outs change a card's credit state", () => {
 test("due list collects credits, reviews, bonuses and pending applications", () => {
   const items = dueItems(portfolio, today);
   const kinds = items.map((item) => item.kind);
-  assert.equal(items[0].kind, "credit");
+  assert.deepEqual(kinds.slice(0, 4), ["review", "review", "review", "credit"], "reviews come first, then the soonest");
   assert.equal(kinds.filter((kind) => kind === "review").length, 3);
   assert.equal(kinds.filter((kind) => kind === "pending").length, 1);
   const hilton = items.find((item) => item.kind === "credit" && item.credit.name === "Hilton");

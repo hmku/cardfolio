@@ -90,6 +90,7 @@ test("credit keywords come from an alias or the credit's own name", () => {
 
   // The wording Amex uses for its statement credits.
   assert.ok(score("Fine Hotels", "Platinum Hotel Credit") > 0);
+  assert.ok(score("Fine Hotels", "Platinum Lodging Credit") > 0);
   assert.ok(score("Fine Hotels", "AMEX Fine Hotels andAmexTravel.com") > 0);
   assert.ok(score("Hilton", "Hilton") > 0);
   assert.ok(score("Dell", "Dell Statement Credit Benefit") > 0);
@@ -480,6 +481,9 @@ test("a statement credit early in a new period confirms the previous period's us
   assert.deepEqual([check.status, check.needsCheck], ["missing", true]);
   assert.deepEqual(checkText(missing, check, december), { label: "Check", name: "Uber Cash credit on amex plat AK2", text: "Uber Cash credit on amex plat AK2 hasn't posted", when: "marked used Nov 10" });
   assert.equal(checkText(missing, { ...check, markedOn: null }, december).when, "Nov ended Nov 30");
+  const quiet = indexPortfolio({ ...missing, credits: missing.credits.map((credit) => ({ ...credit, remind: false })) });
+  const quietCheck = creditChecks(quiet, { ...data, transactions: [] }, december).previous[0];
+  assert.deepEqual([quietCheck.status, quietCheck.needsCheck], ["missing", false], "tracked quietly: never in To do");
   assert.deepEqual(creditChecks(missing, { ...data, transactions: [] }, new Date(2026, 11, 15, 12)).previous, []);
 });
 

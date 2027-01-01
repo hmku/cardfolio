@@ -50,7 +50,7 @@ const CADENCES = Object.entries(CADENCE_LABELS) as [Cadence, string][];
 type Tracking = "remind" | "quiet" | "auto" | "skip";
 const TRACKING: [Tracking, string, string][] = [
   ["remind", "Track + remind", "Tick it each period; shows in To do when unused near the end"],
-  ["quiet", "Track quietly", "Tick it each period; never in To do"],
+  ["quiet", "Track quietly", "Tick it each period; no reminders and never in To do"],
   ["auto", "Always used", "A recurring charge: counted as used every period, no ticking"],
   ["skip", "Not using", "Hidden from Credits and To do; settings and history kept"],
 ];

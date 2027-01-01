@@ -62,9 +62,11 @@ export type DueItem =
   | { kind: "payment"; account: Account; payment: PaymentStatus };
 
 const BONUS_WINDOW_DAYS = 60;
+/** Reviews go above everything else, overdue payments included. */
+const REVIEW_SORT = -2000;
 
 /**
- * Everything that needs attention, soonest first. `include` filters accounts (person, search).
+ * Everything that needs attention: card reviews (annual fees) first, then soonest first. `include` filters accounts (person, search).
  * `payments` are linked cards with a payment due or overdue (`paymentsDue` in card-plaid.ts).
  */
 export function dueItems(portfolio: Portfolio, today: Date, include: (account: Account) => boolean = () => true, payments: { account: Account; payment: PaymentStatus }[] = []): DueItem[] {
@@ -93,7 +95,7 @@ export function dueItems(portfolio: Portfolio, today: Date, include: (account: A
   for (const account of portfolio.accounts) {
     if (!include(account)) continue;
     const rule = accountAction(portfolio, account, today);
-    if (rule) items.push({ item: { kind: "review", account, rule }, sort: 5 });
+    if (rule) items.push({ item: { kind: "review", account, rule }, sort: REVIEW_SORT });
     const bonus = bonusStatus(account, today);
     if (bonus && bonus.daysLeft <= BONUS_WINDOW_DAYS) items.push({ item: { kind: "bonus", account, ...bonus }, sort: bonus.daysLeft });
     if (account.status === "pending") {
